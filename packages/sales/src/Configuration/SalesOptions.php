@@ -33,6 +33,7 @@ final readonly class SalesOptions implements OptionsFactory
     private const array CHECKOUT_KEYS = [
         'require_delivery',
         'number_generator',
+        'multi_seller_split',
     ];
 
     /** @var list<string> */
@@ -54,6 +55,7 @@ final readonly class SalesOptions implements OptionsFactory
         public ?int $paymentDueMinutes = 4320,
         public int $expireBatch = 100,
         public int $leaseSeconds = 120,
+        public bool $multiOrderSplit = false,
     ) {}
 
     /** @param array<array-key, mixed> $config */
@@ -76,6 +78,13 @@ final readonly class SalesOptions implements OptionsFactory
         if (! is_bool($requireDelivery)) {
             $validator->add($path.'.checkout.require_delivery', 'expected true or false');
             $requireDelivery = true;
+        }
+
+        $split = array_key_exists('multi_seller_split', $checkout) ? $checkout['multi_seller_split'] : false;
+
+        if (! is_bool($split)) {
+            $validator->add($path.'.checkout.multi_seller_split', 'expected true or false');
+            $split = false;
         }
 
         $generator = array_key_exists('number_generator', $checkout) ? $checkout['number_generator'] : 'sequence';
@@ -103,6 +112,7 @@ final readonly class SalesOptions implements OptionsFactory
             $paymentDueMinutes,
             $expireBatch,
             $leaseSeconds,
+            $split,
         );
     }
 

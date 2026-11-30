@@ -12,6 +12,7 @@ use Commerz\Quotes\Exceptions\QuoteFailed;
 use Commerz\Sales\Carts\Exceptions\CartNotFound;
 use Commerz\Sales\Carts\Exceptions\SellableNotPurchasable;
 use Commerz\Sales\Carts\Exceptions\ShippingAddressRequired;
+use Commerz\Sales\Checkout\Data\PlacedOrderGroup;
 use Commerz\Sales\Checkout\Data\PlaceOrder;
 use Commerz\Sales\Checkout\Exceptions\CartAlreadyPlaced;
 use Commerz\Sales\Checkout\Exceptions\CartChanged;
@@ -54,4 +55,7 @@ interface Checkout
      * @throws InvalidOrderNumber|UnsupportedContribution|InvalidConfiguration a misconfigured number generator or promotion usage
      */
     public function place(PlaceOrder $command): OrderView;
+
+    /** Places one child order per seller in a single transaction. */
+    public function placeGroup(PlaceOrder $command): PlacedOrderGroup;
 }

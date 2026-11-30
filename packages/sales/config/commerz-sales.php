@@ -14,6 +14,7 @@ return [
         'require_delivery' => true,
         // Key of the `order_number_generator` contribution.
         'number_generator' => 'sequence',
+        'multi_seller_split' => false,
     ],
     'orders' => [
         // null or 1..525600: minutes to pay an order placed from a `cart`; drafts have no deadline.

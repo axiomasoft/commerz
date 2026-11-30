@@ -23,6 +23,10 @@
                 "checkout": {
                     "type": "object",
                     "properties": {
+                        "multi_seller_split": {
+                            "type": "boolean",
+                            "default": false
+                        },
                         "number_generator": {
                             "type": "string",
                             "default": "sequence"

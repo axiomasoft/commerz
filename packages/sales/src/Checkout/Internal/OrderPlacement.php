@@ -4,29 +4,16 @@ declare(strict_types=1);
 
 namespace Commerz\Sales\Checkout\Internal;
 
-use Commerz\Errors\InvalidCommand;
-use Commerz\Identity\SellableRef;
-use Commerz\Operations\Contracts\CommittedEvents;
 use Commerz\Operations\Contracts\OperationReceipts;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Operations\Fingerprint;
-use Commerz\Outbox\Contracts\Outbox;
-use Commerz\Outbox\Data\IntegrationEvent;
 use Commerz\Ports\Customers\Contracts\CustomerDirectory;
-use Commerz\Ports\Promotions\Contracts\PromotionUsage;
-use Commerz\Ports\Promotions\Data\ConsumePromotionUsage;
-use Commerz\Ports\Sellables\Enums\SellableKind;
-use Commerz\Ports\Stock\Contracts\StockReservations;
-use Commerz\Ports\Stock\Data\ReserveLine;
-use Commerz\Ports\Stock\Data\ReserveStock;
-use Commerz\Quotes\Data\QuoteResult;
-use Commerz\Sales\Carts\Enums\CartKind;
 use Commerz\Sales\Carts\Enums\CartState;
 use Commerz\Sales\Carts\Exceptions\CartNotFound;
 use Commerz\Sales\Carts\Exceptions\SellableNotPurchasable;
 use Commerz\Sales\Carts\Exceptions\ShippingAddressRequired;
 use Commerz\Sales\Checkout\Contracts\Checkout;
-use Commerz\Sales\Checkout\Contracts\OrderSplitterPort;
+use Commerz\Sales\Checkout\Data\PlacedOrderGroup;
 use Commerz\Sales\Checkout\Data\PlaceOrder;
 use Commerz\Sales\Checkout\Exceptions\CartAlreadyPlaced;
 use Commerz\Sales\Checkout\Exceptions\CartChanged;
@@ -36,16 +23,10 @@ use Commerz\Sales\Checkout\Exceptions\QuoteChanged;
 use Commerz\Sales\Common\Internal\CartQuoter;
 use Commerz\Sales\Common\Internal\CartRow;
 use Commerz\Sales\Common\Internal\CartRows;
-use Commerz\Sales\Common\Internal\OrderJournal;
 use Commerz\Sales\Common\Internal\OrderRows;
-use Commerz\Sales\Common\Internal\OrderWriter;
 use Commerz\Sales\Configuration\SalesOptions;
 use Commerz\Sales\Numbering\Contracts\OrderNumberGenerator;
-use Commerz\Sales\Numbering\Data\OrderNumbering;
-use Commerz\Sales\Numbering\Exceptions\InvalidOrderNumber;
-use Commerz\Sales\Orders\Data\OrderId;
 use Commerz\Sales\Orders\Data\OrderView;
-use Commerz\Sales\Orders\Events\OrderPlaced;
 use Commerz\Stores\Contracts\Channels;
 use Commerz\Stores\Contracts\Stores;
 use DateTimeImmutable;
@@ -68,39 +49,77 @@ final readonly class OrderPlacement implements Checkout
     public function __construct(
         private Transactions $transactions,
         private OperationReceipts $receipts,
-        private CommittedEvents $events,
-        private Outbox $outbox,
         private Contributions $contributions,
         private Channels $channels,
         private Stores $stores,
         private CustomerDirectory $customers,
-        private StockReservations $stock,
-        private PromotionUsage $usage,
-        private SalesOptions $config,
         private CartRows $carts,
         private CartQuoter $quoter,
+        private SalesOptions $config,
         private OrderRows $orders,
-        private OrderWriter $writer,
-        private OrderJournal $journal,
-        private OrderSplitterPort $splitter,
+        private MultiOrderPlacementCoordinator $coordinator,
     ) {}
 
     public function place(PlaceOrder $command): OrderView
     {
-        $cart = $this->carts->find($command->cart->value) ?? throw new CartNotFound($command->cart->value);
+        return $this->checkout($command, self::SCOPE,
+            $this->coordinator->placeSingle(...),
+            static fn (OrderView $order): array => ['order_id' => $order->id->value],
+            fn (array $stored): OrderView => $this->orders->get(self::storedOrderId($stored)),
+        );
+    }
 
-        // A placed cart is a repeat: the receipt answers it with the order, or the lock of the cart refuses it.
-        if ($cart->state === CartState::Converted) {
-            if ($command->idempotencyKey === null) {
-                throw new CartAlreadyPlaced($cart->id, $this->orders->idOfCart($cart->id));
+    public function placeGroup(PlaceOrder $command): PlacedOrderGroup
+    {
+        return $this->checkout($command, 'sales.place_group',
+            $this->coordinator->placeGrouped(...),
+            static fn (PlacedOrderGroup $group): array => [
+                'order_group_id' => $group->groupId,
+                'order_ids' => array_map(static fn (OrderView $order): string => $order->id->value, $group->orders),
+            ],
+            $this->coordinator->restore(...),
+        );
+    }
+
+    /**
+     * @template T of OrderView|PlacedOrderGroup
+     *
+     * @param  callable(PlaceOrder, Placement): T  $place
+     * @param  callable(T): array<array-key, mixed>  $encode
+     * @param  callable(array<array-key, mixed>): T  $decode
+     * @return T
+     */
+    private function checkout(PlaceOrder $command, string $scope, callable $place, callable $encode, callable $decode): OrderView|PlacedOrderGroup
+    {
+        $prepared = $this->carts->find($command->cart->value) ?? throw new CartNotFound($command->cart->value);
+        $placement = $prepared->state === CartState::Converted ? null : $this->prepare($command, $prepared);
+
+        $work = function () use ($prepared, $placement, $place, $command): OrderView|PlacedOrderGroup {
+            $cart = $this->carts->lock($prepared->id);
+            if ($cart->state === CartState::Converted || $placement === null) {
+                throw new CartAlreadyPlaced($cart->id, $this->coordinator->placedOrderId($cart->id));
+            }
+            if ($cart->version !== $prepared->version) {
+                throw new CartChanged($cart->id, $prepared->version, $cart->version);
             }
 
-            return $this->transact($command, $cart, fn (): OrderView => $this->refuseConverted($this->carts->lock($cart->id)));
-        }
+            $result = $place($command, $placement);
+            $this->carts->convert($cart);
 
-        $placement = $this->prepare($command, $cart);
+            return $result;
+        };
 
-        return $this->transact($command, $cart, fn (): OrderView => $this->write($command, $placement));
+        return $this->transactions->run(function () use ($command, $prepared, $scope, $work, $encode, $decode): OrderView|PlacedOrderGroup {
+            if ($command->idempotencyKey === null) {
+                return $work();
+            }
+
+            return $this->receipts->once($scope, $command->idempotencyKey, Fingerprint::of([
+                'cart' => $prepared->id,
+                'version' => $prepared->version,
+                'expected_total' => [$command->expectedTotal->amountMinor, $command->expectedTotal->currency->code],
+            ]), $work, $encode, $decode);
+        }, lockTimeoutMs: 3000);
     }
 
     /**
@@ -150,150 +169,6 @@ final readonly class OrderPlacement implements Checkout
             $cart->customer === null ? null : $this->customers->find($cart->customer),
             $this->contributions->get(OrderNumberGenerator::KIND, $this->config->numberGenerator, OrderNumberGenerator::class),
             $at,
-        );
-    }
-
-    /**
-     * Step 4: the transaction, behind the receipt of the idempotency key when there is one. The fingerprint is the
-     * cart, its version and the accepted total: not the quote's fingerprint, which carries the time of the quote, and
-     * the conversion keeps the version, so an honest repeat matches.
-     *
-     * @param  callable(): OrderView  $work
-     */
-    private function transact(PlaceOrder $command, CartRow $cart, callable $work): OrderView
-    {
-        return $this->transactions->run(function () use ($command, $cart, $work): OrderView {
-            if ($command->idempotencyKey === null) {
-                return $work();
-            }
-
-            return $this->receipts->once(
-                self::SCOPE,
-                $command->idempotencyKey,
-                Fingerprint::of([
-                    'cart' => $cart->id,
-                    'version' => $cart->version,
-                    'expected_total' => [$command->expectedTotal->amountMinor, $command->expectedTotal->currency->code],
-                ]),
-                $work,
-                static fn (OrderView $order): array => ['order_id' => $order->id->value],
-                fn (array $stored): OrderView => $this->orders->get(self::storedOrderId($stored)),
-            );
-        }, lockTimeoutMs: 3000);
-    }
-
-    /** Steps 5–9, under the lock of the cart. */
-    private function write(PlaceOrder $command, Placement $placement): OrderView
-    {
-        $prepared = $placement->cart;
-        $cart = $this->carts->lock($prepared->id);
-
-        if ($cart->state === CartState::Converted) {
-            $this->refuseConverted($cart);
-        }
-
-        // The quote was made outside the transaction: a change of the cart since then makes it stale.
-        if ($cart->version !== $prepared->version) {
-            throw new CartChanged($cart->id, $prepared->version, $cart->version);
-        }
-
-        $splits = $this->splitter->split($placement->quote);
-
-        if (count($splits) > 1) {
-            throw new InvalidCommand('cart', 'multi-order splitting requires a marketplace checkout handler', 'sales.multi_order_split_unsupported');
-        }
-
-        $id = OrderId::generate();
-        $number = $this->number($placement, $id);
-        $at = $placement->at;
-        $dueMinutes = $this->config->paymentDueMinutes;
-
-        $this->writer->insert(
-            $id,
-            $number,
-            $placement->channel,
-            $cart,
-            $placement->quote,
-            $placement->customer,
-            $command->actor,
-            $at,
-            $cart->kind === CartKind::Cart && $dueMinutes !== null ? $at->modify("+{$dueMinutes} minutes") : null,
-        );
-
-        $reserve = self::reserveLines($placement->quote);
-
-        if ($reserve !== []) {
-            // No deadline: an unpaid order expires through sales (D32), never by the stock giving the units away.
-            $this->stock->reserve(new ReserveStock('order:'.$id->value, $placement->channel->id, $reserve));
-        }
-
-        if ($placement->applied !== []) {
-            $this->usage->consume(new ConsumePromotionUsage('order:'.$id->value, $cart->customer, $placement->applied));
-        }
-
-        $this->carts->convert($cart);
-
-        $total = $placement->quote->total;
-        $this->journal->append($id, 'placed', $command->actor, [
-            'number' => $number,
-            'total_minor' => $total->amountMinor,
-            'currency' => $total->currency->code,
-        ]);
-        $this->outbox->record(IntegrationEvent::of('sales.order_placed', 'order:'.$id->value, [
-            'order_id' => $id->value,
-            'number' => $number,
-            'channel_id' => $placement->channel->id->value,
-            'customer_ref' => $cart->customer === null ? null : (string) $cart->customer,
-            'total_minor' => $total->amountMinor,
-            'currency' => $total->currency->code,
-        ]));
-        $this->events->dispatch(new OrderPlaced($id, $number));
-
-        return $this->orders->get($id->value);
-    }
-
-    /** @throws CartAlreadyPlaced */
-    private function refuseConverted(CartRow $cart): never
-    {
-        throw new CartAlreadyPlaced($cart->id, $this->orders->idOfCart($cart->id));
-    }
-
-    /** The number is drawn inside the transaction (D34) and checked before it reaches the table. @throws InvalidOrderNumber */
-    private function number(Placement $placement, OrderId $id): string
-    {
-        $number = $placement->generator->next(new OrderNumbering($placement->store, $placement->channel->id, $id, $placement->at));
-
-        if (preg_match('/\A(?=[A-Za-z0-9-]{1,64}\z)[A-Za-z0-9-]*[A-Za-z0-9]/', $number) !== 1) {
-            throw new InvalidOrderNumber($placement->generator->key(), $number);
-        }
-
-        return $number;
-    }
-
-    /**
-     * The physical lines only, one per sellable: services and digital goods hold no stock.
-     *
-     * @return list<ReserveLine>
-     */
-    private static function reserveLines(QuoteResult $quote): array
-    {
-        $quantities = [];
-        $sellables = [];
-
-        foreach ($quote->lines as $line) {
-            if ($line->sellable->kind !== SellableKind::Physical) {
-                continue;
-            }
-
-            $key = (string) $line->sellable->ref;
-            $quantities[$key] = ($quantities[$key] ?? 0) + $line->quantity;
-            $sellables[$key] = $line->sellable->ref;
-        }
-
-        return array_map(
-            static fn (SellableRef $sellable, int $quantity): ReserveLine => new ReserveLine($sellable, $quantity),
-            $sellables,
-            $quantities,
         );
     }
 
