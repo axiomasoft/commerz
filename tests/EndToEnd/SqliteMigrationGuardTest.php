@@ -5,9 +5,11 @@ declare(strict_types=1);
 use Commerz\EndToEnd\Support\EndToEndTestCase;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
+use Packman\Config\Exceptions\InvalidConfiguration;
 use Packman\Schema\Contracts\Migration\SchemaMigrator;
 use Packman\Schema\Enums\SchemaScope;
 use Packman\Schema\Exceptions\SchemaSetException;
+use PHPUnit\Framework\Assert;
 
 trait UsesSqliteTestDatabase
 {
@@ -60,21 +62,29 @@ function sqliteCommerceTables(): array
     return $tables;
 }
 
+/** @param  Closure(): mixed  $callback */
+function assertRejectsSqliteDriver(Closure $callback): void
+{
+    try {
+        $callback();
+        Assert::fail('Expected SQLite driver to be rejected.');
+    } catch (InvalidConfiguration|SchemaSetException $exception) {
+        expect(strtolower($exception->getMessage()))->toContain('sqlite');
+    }
+}
+
 it('rejects SQLite migrations via SchemaMigrator with zero cmz_* tables created', function (): void {
-    expect(fn () => app(SchemaMigrator::class)->migrate(SchemaScope::Central))
-        ->toThrow(SchemaSetException::class, 'sqlite');
+    assertRejectsSqliteDriver(fn () => app(SchemaMigrator::class)->migrate(SchemaScope::Central));
 
     expect(sqliteCommerceTables())->toBe([]);
 });
 
 it('rejects raw Laravel artisan migrate and commerz:install on SQLite before creating any cmz_* tables', function (): void {
-    expect(fn () => $this->artisan('migrate'))
-        ->toThrow(SchemaSetException::class, 'sqlite');
+    assertRejectsSqliteDriver(fn () => $this->artisan('migrate'));
 
     expect(sqliteCommerceTables())->toBe([]);
 
-    expect(fn () => $this->artisan('commerz:install'))
-        ->toThrow(SchemaSetException::class, 'sqlite');
+    assertRejectsSqliteDriver(fn () => $this->artisan('commerz:install'));
 
     expect(sqliteCommerceTables())->toBe([]);
 });

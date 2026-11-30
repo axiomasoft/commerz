@@ -14,15 +14,7 @@
                     "type": "object",
                     "properties": {
                         "backoff_delays_seconds": {
-                            "type": "array",
-                            "items": {
-                                "type": "integer"
-                            },
-                            "default": [
-                                86400,
-                                259200,
-                                604800
-                            ]
+                            "type": "array"
                         },
                         "exhausted_action": {
                             "type": "string",
