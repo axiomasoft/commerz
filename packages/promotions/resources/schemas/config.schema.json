@@ -20,9 +20,31 @@
                     },
                     "additionalProperties": false
                 },
+                "hold_on_checkout": {
+                    "type": "boolean",
+                    "default": false
+                },
+                "hold_ttl_seconds": {
+                    "type": "integer",
+                    "default": 900
+                },
                 "max_codes": {
                     "type": "integer",
                     "default": 5
+                },
+                "near_miss": {
+                    "type": "object",
+                    "properties": {
+                        "min_progress_bp": {
+                            "type": "integer",
+                            "default": 0
+                        },
+                        "timeout_ms": {
+                            "type": "integer",
+                            "default": 200
+                        }
+                    },
+                    "additionalProperties": false
                 },
                 "restore_on": {
                     "type": "array"

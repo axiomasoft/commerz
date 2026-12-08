@@ -35,15 +35,16 @@
             "type": "path",
             "url": "../packman/packages/*",
             "options": {
+                "reference": "config",
                 "symlink": true,
                 "versions": {
-                    "axiomasoft/packman": "0.1.1",
-                    "axiomasoft/packman-schema": "0.1.1",
-                    "axiomasoft/packman-plugins": "0.1.1",
-                    "axiomasoft/packman-panels": "0.1.1",
-                    "axiomasoft/packman-filament": "0.1.1",
-                    "axiomasoft/packman-testkit": "0.1.1",
-                    "axiomasoft/packman-devtools": "0.1.1"
+                    "axiomasoft/packman": "0.1.2",
+                    "axiomasoft/packman-schema": "0.1.2",
+                    "axiomasoft/packman-plugins": "0.1.2",
+                    "axiomasoft/packman-panels": "0.1.2",
+                    "axiomasoft/packman-filament": "0.1.2",
+                    "axiomasoft/packman-testkit": "0.1.2",
+                    "axiomasoft/packman-devtools": "0.1.2"
                 }
             }
         }
@@ -61,15 +62,15 @@
         "axiomasoft/commerz-shipping": "^0.1@dev",
         "axiomasoft/commerz-stored-value": "^0.1@dev",
         "axiomasoft/commerz-subscriptions": "^0.1@dev",
-        "axiomasoft/packman": "^0.1.1",
-        "axiomasoft/packman-panels": "^0.1.1",
-        "axiomasoft/packman-plugins": "^0.1.1",
-        "axiomasoft/packman-schema": "^0.1.1"
+        "axiomasoft/packman": "^0.1.2",
+        "axiomasoft/packman-panels": "^0.1.2",
+        "axiomasoft/packman-plugins": "^0.1.2",
+        "axiomasoft/packman-schema": "^0.1.2"
     },
     "require-dev": {
         "axiomasoft/commerz-testkit": "^0.1@dev",
-        "axiomasoft/packman-devtools": "^0.1.1",
-        "axiomasoft/packman-testkit": "^0.1.1",
+        "axiomasoft/packman-devtools": "^0.1.2",
+        "axiomasoft/packman-testkit": "^0.1.2",
         "driftingly/rector-laravel": "^2.7",
         "larastan/larastan": "^3.12",
         "laravel/pint": "^1.32",
@@ -77,7 +78,7 @@
         "orchestra/testbench": "^11.3",
         "pestphp/pest": "^5.2",
         "pestphp/pest-plugin-phpstan": "^5.3.1",
-        "phpstan/phpstan": "^2.2.16 <2.3.6",
+        "phpstan/phpstan": "^2.3",
         "phpstan/phpstan-strict-rules": "^2.0.12",
         "rector/rector": "^2.6"
     },

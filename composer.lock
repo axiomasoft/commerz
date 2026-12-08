@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "c2553060c0eabacf4482a9156b393000",
+    "content-hash": "840a58c24583df031dc954940de463d6",
     "packages": [
         {
             "name": "axiomasoft/commerz",
@@ -12,14 +12,14 @@
             "dist": {
                 "type": "path",
                 "url": "packages/core",
-                "reference": "db354bc95f982c3dac619648d4d953243cb59530"
+                "reference": "9a640e54bf3ffbe2a035347bd07da57b8c1fbe9c"
             },
             "require": {
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
-                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
+                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17 || ^1.0",
                 "illuminate/console": "^13.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
@@ -101,15 +101,15 @@
             "dist": {
                 "type": "path",
                 "url": "packages/b2b",
-                "reference": "331c3237c038d4edc16a1100e226cf54e11e770f"
+                "reference": "0a3e37a4655b8d349467b01fb343981cbb671786"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
-                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
+                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17 || ^1.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
                 "illuminate/support": "^13.0",
@@ -178,15 +178,15 @@
             "dist": {
                 "type": "path",
                 "url": "packages/catalog",
-                "reference": "7abe5768fc46a53a7d7bb4ac3fdcb9932b538858"
+                "reference": "b5e2482644d275a6963f60a643fe86b90ddebe60"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
-                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
+                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17 || ^1.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
                 "illuminate/support": "^13.0",
@@ -313,14 +313,14 @@
             "dist": {
                 "type": "path",
                 "url": "packages/inventory",
-                "reference": "74398d0de5a97ddb91281cd0fc39b503ef36c305"
+                "reference": "ac5d26ed68d33c33ba4a8d52e1585ada9007c32d"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
                 "illuminate/console": "^13.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
@@ -396,15 +396,15 @@
             "dist": {
                 "type": "path",
                 "url": "packages/pricing",
-                "reference": "fb65ac2a426e9516aa3994419df504217db94ce2"
+                "reference": "0d436a75bfc7c5d60d2d93db914a5c3cc4b34c48"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
-                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
+                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17 || ^1.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
                 "illuminate/support": "^13.0",
@@ -475,14 +475,14 @@
             "dist": {
                 "type": "path",
                 "url": "packages/promotions",
-                "reference": "e0f32971513034cedbb5736a072449336e604863"
+                "reference": "09dec13e733f27ce433bc128904f0029fdfe4553"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
                 "illuminate/console": "^13.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
@@ -555,14 +555,14 @@
             "dist": {
                 "type": "path",
                 "url": "packages/sales",
-                "reference": "ef8e0e22c2e20d1a713234f087f5083982da7a79"
+                "reference": "2ea48ffbfe4c7af26b2108a0fcec005bd6864888"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
                 "illuminate/console": "^13.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
@@ -640,15 +640,15 @@
             "dist": {
                 "type": "path",
                 "url": "packages/shipping",
-                "reference": "d1335ba170bcc81236eedc83023b273e066bcd74"
+                "reference": "70480a09f7e5a6cb2bc45bd355cee81921550cc1"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
-                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
+                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17 || ^1.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
                 "illuminate/support": "^13.0",
@@ -722,14 +722,14 @@
             "dist": {
                 "type": "path",
                 "url": "packages/stored-value",
-                "reference": "aebf00a9bc55554488e02d79c91a29a86c3fb9e6"
+                "reference": "faa502965de9c652d4ebef825f9e9956540b5c8d"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
                 "illuminate/console": "^13.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
@@ -799,15 +799,15 @@
             "dist": {
                 "type": "path",
                 "url": "packages/subscriptions",
-                "reference": "03abb63f54890ae14128ce1b4d94f22619eeee32"
+                "reference": "02fa9b4db4984323d7f9e6b944e0d2515a3ae400"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-panels": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-schema": "^0.1.1",
-                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-panels": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-schema": "^0.1.2",
+                "brick/math": "^0.14.2 || ^0.15 || ^0.16 || ^0.17 || ^1.0",
                 "illuminate/console": "^13.0",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
@@ -872,11 +872,11 @@
         },
         {
             "name": "axiomasoft/packman",
-            "version": "0.1.1",
+            "version": "0.1.2",
             "dist": {
                 "type": "path",
                 "url": "../packman/packages/core",
-                "reference": "ebc4cf5c0be09cfde7805c8b317b7e7cded98973"
+                "reference": "b61424914bd8b6236602a6a0f83a4508505721e8"
             },
             "require": {
                 "php": "^8.4",
@@ -960,11 +960,11 @@
         },
         {
             "name": "axiomasoft/packman-panels",
-            "version": "0.1.1",
+            "version": "0.1.2",
             "dist": {
                 "type": "path",
                 "url": "../packman/packages/panels",
-                "reference": "2b1bee9d9d16099948a83ea99cda89be75c68add"
+                "reference": "639bebe6c5a8bb57947f1c6d59a8a85c8729c501"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -1026,11 +1026,11 @@
         },
         {
             "name": "axiomasoft/packman-plugins",
-            "version": "0.1.1",
+            "version": "0.1.2",
             "dist": {
                 "type": "path",
                 "url": "../packman/packages/plugins",
-                "reference": "505802ed77f10365718ffe0258d79d5539d7688c"
+                "reference": "7d93803936b8c4adb14f24f4527b59c0fab40438"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.1",
@@ -1093,11 +1093,11 @@
         },
         {
             "name": "axiomasoft/packman-schema",
-            "version": "0.1.1",
+            "version": "0.1.2",
             "dist": {
                 "type": "path",
                 "url": "../packman/packages/schema",
-                "reference": "b9fd3a1be5172e24b5e7dc7e3e3a495029eb4417"
+                "reference": "ce629c113b5010c0fd37efb399e562a8f1398e21"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -1155,23 +1155,24 @@
         },
         {
             "name": "brick/math",
-            "version": "0.17.2",
+            "version": "1.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/brick/math.git",
-                "reference": "8189e751995f9e15729c1aa2f89fa8f166ffe818"
+                "reference": "2effe05d2177c451b86c6a073196a4034c02f211"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/brick/math/zipball/8189e751995f9e15729c1aa2f89fa8f166ffe818",
-                "reference": "8189e751995f9e15729c1aa2f89fa8f166ffe818",
+                "url": "https://api.github.com/repos/brick/math/zipball/2effe05d2177c451b86c6a073196a4034c02f211",
+                "reference": "2effe05d2177c451b86c6a073196a4034c02f211",
                 "shasum": ""
             },
             "require": {
                 "php": "^8.2"
             },
             "require-dev": {
-                "phpstan/phpstan": "2.1.22",
+                "phpstan/phpstan": "2.2.13",
+                "phpstan/phpstan-phpunit": "2.0.18",
                 "phpunit/phpunit": "^11.5"
             },
             "type": "library",
@@ -1202,7 +1203,7 @@
             ],
             "support": {
                 "issues": "https://github.com/brick/math/issues",
-                "source": "https://github.com/brick/math/tree/0.17.2"
+                "source": "https://github.com/brick/math/tree/1.0.0"
             },
             "funding": [
                 {
@@ -1210,7 +1211,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-05-25T20:34:43+00:00"
+            "time": "2026-09-12T10:28:18+00:00"
         },
         {
             "name": "carbonphp/carbon-doctrine-types",
@@ -2209,16 +2210,16 @@
         },
         {
             "name": "laravel/framework",
-            "version": "v13.42.0",
+            "version": "v13.45.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/laravel/framework.git",
-                "reference": "f5c01f6b63803f16f38ebb31622c4fea412bd022"
+                "reference": "d511e1f6376ba37d2de4bd30cefc4acbd1b800ea"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/laravel/framework/zipball/f5c01f6b63803f16f38ebb31622c4fea412bd022",
-                "reference": "f5c01f6b63803f16f38ebb31622c4fea412bd022",
+                "url": "https://api.github.com/repos/laravel/framework/zipball/d511e1f6376ba37d2de4bd30cefc4acbd1b800ea",
+                "reference": "d511e1f6376ba37d2de4bd30cefc4acbd1b800ea",
                 "shasum": ""
             },
             "require": {
@@ -2273,6 +2274,7 @@
                 "voku/portable-ascii": "^2.0.2"
             },
             "conflict": {
+                "laravel/horizon": "<5.47.0",
                 "tightenco/collect": "<5.5.33"
             },
             "provide": {
@@ -2326,7 +2328,7 @@
                 "ext-gmp": "*",
                 "fakerphp/faker": "^1.24",
                 "intervention/image": "^4.2",
-                "jasonmccreary/double": "^1.1",
+                "jasonmccreary/double": "^1.2.1",
                 "laravel/pint": "^1.18",
                 "league/flysystem-aws-s3-v3": "^3.25.1",
                 "league/flysystem-ftp": "^3.25.1",
@@ -2437,7 +2439,7 @@
                 "issues": "https://github.com/laravel/framework/issues",
                 "source": "https://github.com/laravel/framework"
             },
-            "time": "2026-11-10T15:54:30+00:00"
+            "time": "2026-12-01T17:10:21+00:00"
         },
         {
             "name": "laravel/prompts",
@@ -7078,13 +7080,13 @@
             "dist": {
                 "type": "path",
                 "url": "packages/testkit",
-                "reference": "5038b4caae400d3e33c63614961efb3e48647b34"
+                "reference": "15c0a84d15b73651cf0cc6d4e6c601029f98910e"
             },
             "require": {
                 "axiomasoft/commerz": "^0.1",
-                "axiomasoft/packman": "^0.1.1",
-                "axiomasoft/packman-plugins": "^0.1.1",
-                "axiomasoft/packman-testkit": "^0.1.1",
+                "axiomasoft/packman": "^0.1.2",
+                "axiomasoft/packman-plugins": "^0.1.2",
+                "axiomasoft/packman-testkit": "^0.1.2",
                 "illuminate/contracts": "^13.0",
                 "illuminate/database": "^13.0",
                 "illuminate/support": "^13.0",
@@ -7139,11 +7141,11 @@
         },
         {
             "name": "axiomasoft/packman-devtools",
-            "version": "0.1.1",
+            "version": "0.1.2",
             "dist": {
                 "type": "path",
                 "url": "../packman/packages/devtools",
-                "reference": "c43a9c945362c08424d45357d0e35defdc6d569a"
+                "reference": "13ba063e8fb005fd0c1de729035bec42c4d8d5f0"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -7208,11 +7210,11 @@
         },
         {
             "name": "axiomasoft/packman-testkit",
-            "version": "0.1.1",
+            "version": "0.1.2",
             "dist": {
                 "type": "path",
                 "url": "../packman/packages/testkit",
-                "reference": "1d1330d23c87c93009c59b51c0837d8da13d9504"
+                "reference": "06e43e39f1c162eba45b0b60d923b00b7aa1008a"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
