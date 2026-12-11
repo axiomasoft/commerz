@@ -682,8 +682,9 @@ final readonly class DoubleEntryLedger implements StoredValueLedger
                 );
             }
 
-            $newCaptured = $hold->captured->amountMinor + $captureAmount->amountMinor;
-            $newState = $newCaptured + $hold->released->amountMinor === $hold->amount->amountMinor ? 'captured' : 'held';
+            $newCapturedMoney = $hold->captured->plus($captureAmount);
+            $newCaptured = $newCapturedMoney->amountMinor;
+            $newState = $newCapturedMoney->plus($hold->released)->equals($hold->amount) ? 'captured' : 'held';
 
             $db->table($holdsTable)
                 ->where('id', $hold->holdId)
@@ -810,9 +811,11 @@ final readonly class DoubleEntryLedger implements StoredValueLedger
                 throw new RuntimeException("Held balance underflow while releasing hold '{$hold->holdId}'.");
             }
 
-            $newReleased = $hold->released->amountMinor + $releaseAmount->amountMinor;
-            $newState = $hold->captured->amountMinor + $newReleased === $hold->amount->amountMinor
-                ? ($hold->captured->amountMinor > 0 ? 'captured' : 'released')
+            $newReleasedMoney = $hold->released->plus($releaseAmount);
+            $newReleased = $newReleasedMoney->amountMinor;
+            $settled = $hold->captured->plus($newReleasedMoney);
+            $newState = $settled->equals($hold->amount)
+                ? ($hold->captured->isPositive() ? 'captured' : 'released')
                 : 'held';
 
             $db->table($holdsTable)

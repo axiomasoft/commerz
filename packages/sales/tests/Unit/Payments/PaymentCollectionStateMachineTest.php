@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Commerz\Errors\InvalidCommand;
 use Commerz\Money\Currency;
 use Commerz\Ports\StoredValue\Enums\StoredValueKind;
 use Commerz\Sales\Payments\Data\PaymentCollectionId;
@@ -137,4 +138,13 @@ it('enforces session operation guards for capture, incremental authorization, an
         ->and(PaymentCollectionStateMachine::canVoid($openGateway))->toBeTrue()
         ->and(PaymentCollectionStateMachine::canVoid($partialOpenGateway))->toBeFalse()
         ->and(PaymentCollectionStateMachine::canVoid($openSv))->toBeTrue();
+});
+
+it('rejects a captured total that does not fit int64', function (): void {
+    $first = smSession(PaymentSessionKind::Gateway, SS::Captured, PHP_INT_MAX, authorized: PHP_INT_MAX, captured: PHP_INT_MAX, captureClosed: true);
+    $second = smSession(PaymentSessionKind::Gateway, SS::Captured, 1, authorized: 1, captured: 1, captureClosed: true);
+
+    expect(fn () => PaymentCollectionStateMachine::derive(PHP_INT_MAX, [$first, $second]))->toThrow(
+        fn (InvalidCommand $e): bool => $e->code() === 'money.overflow',
+    );
 });

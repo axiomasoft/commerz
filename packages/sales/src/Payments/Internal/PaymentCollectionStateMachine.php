@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Commerz\Sales\Payments\Internal;
 
+use Commerz\Money\Currency;
+use Commerz\Money\Money;
 use Commerz\Sales\Payments\Enums\PaymentCollectionStatus;
 use Commerz\Sales\Payments\Enums\PaymentSessionKind;
 use Commerz\Sales\Payments\Enums\PaymentSessionStatus;
@@ -28,25 +30,25 @@ final class PaymentCollectionStateMachine
         $committed = 0;
 
         foreach ($sessions as $session) {
-            $captured += $session->captured;
+            $captured = self::addMinors($captured, $session->captured, $session->currency);
 
             if (! $session->captureClosed
                 && in_array($session->status, [PaymentSessionStatus::Authorized, PaymentSessionStatus::PartiallyCaptured], true)) {
-                $openAuthorized += max(0, $session->authorized - $session->captured);
+                $openAuthorized = self::addMinors($openAuthorized, max(0, $session->authorized - $session->captured), $session->currency);
             }
 
             if (! $session->status->isActive()) {
                 continue;
             }
 
-            $committed += match ($session->status) {
+            $committed = self::addMinors($committed, match ($session->status) {
                 PaymentSessionStatus::Captured => $session->captured,
                 PaymentSessionStatus::PartiallyCaptured => $session->captureClosed
                     ? $session->captured
                     : max($session->authorized, $session->captured),
                 PaymentSessionStatus::Authorized => $session->authorized,
                 default => $session->amount,
-            };
+            }, $session->currency);
         }
 
         $status = match (true) {
@@ -88,5 +90,14 @@ final class PaymentCollectionStateMachine
     {
         return $session->captured === 0
             && in_array($session->status, [PaymentSessionStatus::Pending, PaymentSessionStatus::RequiresAction, PaymentSessionStatus::Authorized], true);
+    }
+
+    /**
+     * Sums minor units through {@see Money} so a total past int64 raises `money.overflow`
+     * instead of becoming a float that can mis-classify the collection.
+     */
+    private static function addMinors(int $left, int $right, Currency $currency): int
+    {
+        return Money::ofMinor($left, $currency)->plus(Money::ofMinor($right, $currency))->amountMinor;
     }
 }
