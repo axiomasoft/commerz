@@ -93,6 +93,57 @@ it('omits zero shares and ignores line and delivery adjustments', function (): v
         ->and(qsState(['a' => '10.00'])->allocatedOrderAdjustments())->toBe([]);
 });
 
+it('resolves numeric line ids independently and totals them without a full adjustment scan', function (): void {
+    $state = qsState(['1' => '10.00', '10' => '3.00', '2' => '1.00'])
+        ->withAdjustment(Adjustment::line('1', Money::of('2.00', 'RUB')->negate(), 'test', 'line'))
+        ->withAdjustment(Adjustment::line('10', Money::of('1.00', 'RUB')->negate(), 'test', 'line'));
+
+    expect($state->line('1')?->unitPrice->toDecimal())->toBe('10.00')
+        ->and($state->line('10')?->unitPrice->toDecimal())->toBe('3.00')
+        ->and($state->line('2')?->unitPrice->toDecimal())->toBe('1.00')
+        ->and($state->line('11'))->toBeNull()
+        ->and($state->lineNet('1')->toDecimal())->toBe('8.00')
+        ->and($state->lineNet('10')->toDecimal())->toBe('2.00')
+        ->and($state->itemsNet()->toDecimal())->toBe('11.00');
+});
+
+it('folds line adjustments onto the subtotal when their own sum does not fit int64', function (): void {
+    $half = intdiv(PHP_INT_MIN, 2) - 1;
+    $unit = Money::ofMinor(PHP_INT_MAX, 'JPY');
+    $context = CommerceContext::for(
+        ChannelId::fromString('0190a000-0000-7000-8000-000000000001'),
+        Currency::of('JPY'),
+        'ja',
+        new DateTimeImmutable('2026-10-08T12:00:00Z'),
+    );
+    $input = new QuoteLineInput('a', FakeSellables::snapshot('a', $unit), 1);
+    $state = QuoteState::start(new QuoteInput($context, [$input]))
+        ->withLine(new QuoteLine($input->lineId, $input->sellable, 1, $unit, null, false, 'test'))
+        ->withAdjustment(Adjustment::line('a', Money::ofMinor($half, 'JPY'), 'test', 'a'))
+        ->withAdjustment(Adjustment::line('a', Money::ofMinor($half, 'JPY'), 'test', 'b'));
+
+    // PHP_INT_MAX + (PHP_INT_MIN - 2) = -3. The adjustment sum itself does not fit int64.
+    expect($state->lineNet('a')->amountMinor)->toBe(-3);
+});
+
+it('reports an overflowing line net from the read, after the adjustment is accepted', function (): void {
+    $unit = Money::ofMinor(PHP_INT_MIN, 'JPY');
+    $context = CommerceContext::for(
+        ChannelId::fromString('0190a000-0000-7000-8000-000000000001'),
+        Currency::of('JPY'),
+        'ja',
+        new DateTimeImmutable('2026-10-08T12:00:00Z'),
+    );
+    $input = new QuoteLineInput('a', FakeSellables::snapshot('a'), 1);
+    $state = QuoteState::start(new QuoteInput($context, [$input]))
+        ->withLine(new QuoteLine($input->lineId, $input->sellable, 1, $unit, null, false, 'test'))
+        ->withAdjustment(Adjustment::line('a', Money::ofMinor(-1, 'JPY'), 'test', 'a'));
+
+    expect(fn () => $state->lineNet('a'))->toThrow(
+        fn (InvalidCommand $e): bool => $e->code() === 'money.overflow',
+    );
+});
+
 it('refuses order adjustments above the items total', function (): void {
     $state = qsState(['a' => '10.00'])->withAdjustment(qsOrder('6.00'))->withAdjustment(qsOrder('5.00'));
 
