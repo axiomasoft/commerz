@@ -14,6 +14,7 @@ use Commerz\Schema\Rows;
 use Commerz\Schema\TableNames;
 use Commerz\Stores\Data\ChannelId;
 use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\Query\JoinClause;
@@ -34,6 +35,7 @@ use Packman\Attributes\Internal;
  *     validFrom: DateTimeImmutable|null,
  *     validUntil: DateTimeImmutable|null,
  * }
+ * @phpstan-type PriceWindow array{validFrom: DateTimeImmutable|null, validUntil: DateTimeImmutable|null}
  */
 #[Internal]
 final readonly class PriceCandidates
@@ -302,7 +304,11 @@ final readonly class PriceCandidates
         $combined = $own;
 
         foreach ($parentEntries as $parentEntry) {
-            if (self::hasOverlappingExplicit($own, $parentEntry)) {
+            // Explicit rows cover only their own half-open windows. PRC-02 ranks the lower amount first, so the
+            // overlap itself must not keep the derived row; every gap outside those windows still has to.
+            $gaps = self::remainingGaps($own, $parentEntry);
+
+            if ($gaps === []) {
                 continue;
             }
 
@@ -324,16 +330,21 @@ final readonly class PriceCandidates
                 }
             }
 
-            $combined[] = [
-                'id' => self::derivedPriceId($listId, $parentEntry['id']),
-                'sellable' => $parentEntry['sellable'],
-                'customerGroup' => $parentEntry['customerGroup'],
-                'minQuantity' => $parentEntry['minQuantity'],
-                'amountMinor' => $derivedAmount->amountMinor,
-                'compareAtMinor' => $derivedCompareMinor,
-                'validFrom' => $parentEntry['validFrom'],
-                'validUntil' => $parentEntry['validUntil'],
-            ];
+            foreach ($gaps as $index => $gap) {
+                $gapId = $index === 0
+                    ? $parentEntry['id']
+                    : $parentEntry['id'].':'.self::gapToken($gap['validFrom'], $gap['validUntil']);
+                $combined[] = [
+                    'id' => self::derivedPriceId($listId, $gapId),
+                    'sellable' => $parentEntry['sellable'],
+                    'customerGroup' => $parentEntry['customerGroup'],
+                    'minQuantity' => $parentEntry['minQuantity'],
+                    'amountMinor' => $derivedAmount->amountMinor,
+                    'compareAtMinor' => $derivedCompareMinor,
+                    'validFrom' => $gap['validFrom'],
+                    'validUntil' => $gap['validUntil'],
+                ];
+            }
         }
 
         unset($visiting[$listId]);
@@ -376,10 +387,31 @@ final readonly class PriceCandidates
             ];
 
             $existing = $explicitByList[$listId] ?? [];
-            $filtered = array_values(array_filter(
-                $existing,
-                static fn (array $live): bool => ! self::sameKeyAndOverlaps($live, $stagedEntry),
-            ));
+            $filtered = [];
+
+            foreach ($existing as $live) {
+                if (! self::sameKey($live, $stagedEntry)) {
+                    $filtered[] = $live;
+
+                    continue;
+                }
+
+                foreach (self::remainingGaps([$stagedEntry], $live) as $index => $gap) {
+                    $row = $live;
+                    $row['validFrom'] = $gap['validFrom'];
+                    $row['validUntil'] = $gap['validUntil'];
+
+                    if ($index > 0) {
+                        $row['id'] = self::derivedPriceId(
+                            $listId,
+                            $live['id'].':'.self::gapToken($gap['validFrom'], $gap['validUntil']),
+                        );
+                    }
+
+                    $filtered[] = $row;
+                }
+            }
+
             $filtered[] = $stagedEntry;
             $explicitByList[$listId] = $filtered;
         }
@@ -411,12 +443,113 @@ final readonly class PriceCandidates
     }
 
     /**
-     * @param  list<RawPriceEntry>  $own
-     * @param  RawPriceEntry  $parentEntry
+     * Half-open gaps of `$entry` after subtracting every same-key blocker. No overlap leaves the original window
+     * (one row, the caller's existing id). A blocker that covers the whole window leaves nothing.
+     *
+     * @param  list<RawPriceEntry>  $blockers
+     * @param  RawPriceEntry  $entry
+     * @return list<PriceWindow>
      */
-    private static function hasOverlappingExplicit(array $own, array $parentEntry): bool
+    private static function remainingGaps(array $blockers, array $entry): array
     {
-        return array_any($own, static fn (array $explicit): bool => self::sameKeyAndOverlaps($explicit, $parentEntry));
+        $clips = [];
+
+        foreach ($blockers as $blocker) {
+            $clip = self::overlap($entry, $blocker);
+
+            if ($clip !== null) {
+                $clips[] = $clip;
+            }
+        }
+
+        if ($clips === []) {
+            return [['validFrom' => $entry['validFrom'], 'validUntil' => $entry['validUntil']]];
+        }
+
+        $gaps = [];
+        $cursor = $entry['validFrom'];
+        $open = true;
+
+        foreach (self::mergeWindows($clips) as $clip) {
+            if ($open && self::startsBefore($cursor, $clip['validFrom'])) {
+                $gaps[] = ['validFrom' => $cursor, 'validUntil' => $clip['validFrom']];
+            }
+
+            if ($clip['validUntil'] === null) {
+                $open = false;
+
+                continue;
+            }
+
+            if ($open) {
+                $cursor = self::laterInstant($cursor, $clip['validUntil']);
+            }
+        }
+
+        if ($open && self::startsBeforeEnd($cursor, $entry['validUntil'])) {
+            $gaps[] = ['validFrom' => $cursor, 'validUntil' => $entry['validUntil']];
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * @param  RawPriceEntry  $entry
+     * @param  RawPriceEntry  $blocker
+     * @return PriceWindow|null the intersection, when the blocker actually covers part of the entry
+     */
+    private static function overlap(array $entry, array $blocker): ?array
+    {
+        if (! self::sameKeyAndOverlaps($entry, $blocker)) {
+            return null;
+        }
+
+        $from = self::laterStart($entry['validFrom'], $blocker['validFrom']);
+        $until = self::earlierEnd($entry['validUntil'], $blocker['validUntil']);
+
+        if ($from !== null && $until !== null && $from >= $until) {
+            return null;
+        }
+
+        return ['validFrom' => $from, 'validUntil' => $until];
+    }
+
+    /**
+     * @param  list<PriceWindow>  $windows
+     * @return list<PriceWindow>
+     */
+    private static function mergeWindows(array $windows): array
+    {
+        usort($windows, static fn (array $a, array $b): int => self::compareStart($a['validFrom'], $b['validFrom']));
+        $merged = [];
+
+        foreach ($windows as $window) {
+            $lastIndex = array_key_last($merged);
+
+            if ($lastIndex === null || self::startsAfter($window['validFrom'], $merged[$lastIndex]['validUntil'])) {
+                $merged[] = $window;
+
+                continue;
+            }
+
+            $merged[$lastIndex] = [
+                'validFrom' => $merged[$lastIndex]['validFrom'],
+                'validUntil' => self::laterEnd($merged[$lastIndex]['validUntil'], $window['validUntil']),
+            ];
+        }
+
+        return $merged;
+    }
+
+    /**
+     * @param  RawPriceEntry  $a
+     * @param  RawPriceEntry  $b
+     */
+    private static function sameKey(array $a, array $b): bool
+    {
+        return $a['sellable'] === $b['sellable']
+            && $a['customerGroup'] === $b['customerGroup']
+            && $a['minQuantity'] === $b['minQuantity'];
     }
 
     /**
@@ -425,9 +558,7 @@ final readonly class PriceCandidates
      */
     private static function sameKeyAndOverlaps(array $a, array $b): bool
     {
-        if ($a['sellable'] !== $b['sellable']
-            || $a['customerGroup'] !== $b['customerGroup']
-            || $a['minQuantity'] !== $b['minQuantity']) {
+        if (! self::sameKey($a, $b)) {
             return false;
         }
 
@@ -440,6 +571,102 @@ final readonly class PriceCandidates
         }
 
         return true;
+    }
+
+    /** Null is the open start. */
+    private static function laterStart(?DateTimeImmutable $a, ?DateTimeImmutable $b): ?DateTimeImmutable
+    {
+        if ($a === null) {
+            return $b;
+        }
+
+        if ($b === null) {
+            return $a;
+        }
+
+        return $a >= $b ? $a : $b;
+    }
+
+    /** Null is the open end. */
+    private static function earlierEnd(?DateTimeImmutable $a, ?DateTimeImmutable $b): ?DateTimeImmutable
+    {
+        if ($a === null) {
+            return $b;
+        }
+
+        if ($b === null) {
+            return $a;
+        }
+
+        return $a <= $b ? $a : $b;
+    }
+
+    /** Null is the open end, which swallows every finite end. */
+    private static function laterEnd(?DateTimeImmutable $a, ?DateTimeImmutable $b): ?DateTimeImmutable
+    {
+        if ($a === null || $b === null) {
+            return null;
+        }
+
+        return $a >= $b ? $a : $b;
+    }
+
+    private static function compareStart(?DateTimeImmutable $a, ?DateTimeImmutable $b): int
+    {
+        if ($a === null && $b === null) {
+            return 0;
+        }
+
+        if ($a === null) {
+            return -1;
+        }
+
+        if ($b === null) {
+            return 1;
+        }
+
+        return $a <=> $b;
+    }
+
+    /** `$at` is strictly before a finite clip start. A null cursor is open; a null start has nothing before it. */
+    private static function startsBefore(?DateTimeImmutable $at, ?DateTimeImmutable $start): bool
+    {
+        if ($start === null) {
+            return false;
+        }
+
+        return $at === null || $at < $start;
+    }
+
+    /** `$start` is strictly after `$end`, so the half-open windows do not touch. */
+    private static function startsAfter(?DateTimeImmutable $start, ?DateTimeImmutable $end): bool
+    {
+        return $start !== null && $end !== null && $start > $end;
+    }
+
+    /** `$at` is strictly before the entry end. A null end is open. */
+    private static function startsBeforeEnd(?DateTimeImmutable $at, ?DateTimeImmutable $end): bool
+    {
+        if ($end === null) {
+            return true;
+        }
+
+        return $at === null || $at < $end;
+    }
+
+    private static function laterInstant(?DateTimeImmutable $at, DateTimeImmutable $end): DateTimeImmutable
+    {
+        return $at === null || $end > $at ? $end : $at;
+    }
+
+    private static function gapToken(?DateTimeImmutable $from, ?DateTimeImmutable $until): string
+    {
+        return self::boundToken($from).'/'.self::boundToken($until);
+    }
+
+    private static function boundToken(?DateTimeImmutable $at): string
+    {
+        return $at?->setTimezone(new DateTimeZone('UTC'))->format('YmdHisu') ?? '*';
     }
 
     /** Deterministic UUIDv5-shaped identifier for a formula-derived price candidate. */

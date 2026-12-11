@@ -19,11 +19,13 @@ use Commerz\Pricing\PriceLists\Exceptions\PriceListCycleDetected;
 use Commerz\Pricing\Prices\Data\DiscardStagedPrices;
 use Commerz\Pricing\Prices\Data\ExplainPrice;
 use Commerz\Pricing\Prices\Data\ListStagedPrices;
+use Commerz\Pricing\Prices\Data\PriceCandidate;
 use Commerz\Pricing\Prices\Data\PublishStagedPrices;
 use Commerz\Pricing\Prices\Data\SetPrice;
 use Commerz\Pricing\Prices\Data\SimulateStagedPrices;
 use Commerz\Pricing\Prices\Data\StagePrice;
 use Commerz\Pricing\Prices\Data\StagePrices;
+use Commerz\Pricing\Prices\Enums\CandidateVerdict;
 use Commerz\Pricing\Prices\Enums\StagedPriceStatus;
 use Commerz\Pricing\Prices\Exceptions\StagedPriceStateConflict;
 use Commerz\Pricing\Tests\TestCase;
@@ -297,4 +299,94 @@ it('stages prices in cmz_staged_prices, simulates them against active promotions
     $discarded = Pricing::stagedPrices()->discard(new DiscardStagedPrices(batchCode: 'cyber-2026'));
     expect($discarded[0]->status)->toBe(StagedPriceStatus::Discarded)
         ->and(Pricing::stagedPrices()->list(new ListStagedPrices(status: StagedPriceStatus::Published))->items)->toHaveCount(2);
+});
+
+it('keeps a parent price outside a child window and a live price outside a staged window', function (): void {
+    $store = app(Stores::class)->create(new CreateStore('main', 'Main', Currency::of('EUR')));
+    $channel = app(Channels::class)->create(new CreateChannel($store->id, 'web', 'Web', [Currency::of('EUR')]));
+    $cost = Pricing::priceLists()->create(new CreatePriceList('cost', 'Cost', Currency::of('EUR')));
+    $retail = Pricing::priceLists()->create(new CreatePriceList(
+        code: 'retail',
+        name: 'Retail',
+        currency: Currency::of('EUR'),
+        channels: [$channel->id],
+        parentPriceListId: $cost->id,
+        formula: PriceListFormula::marginPercent(0),
+    ));
+
+    $jacket = SellableRef::of('variant', 'jacket');
+    $coat = SellableRef::of('variant', 'coat');
+    $decemberFrom = new DateTimeImmutable('2026-12-01T00:00:00Z');
+    $january = new DateTimeImmutable('2027-01-01T00:00:00Z');
+
+    Pricing::prices()->set(new SetPrice($cost->id, $jacket, Money::of('100.00', 'EUR')));
+    Pricing::prices()->set(new SetPrice($cost->id, $coat, Money::of('100.00', 'EUR')));
+    Pricing::prices()->set(new SetPrice($retail->id, $jacket, Money::of('80.00', 'EUR'), validFrom: $decemberFrom, validUntil: $january));
+    Pricing::prices()->set(new SetPrice($retail->id, $coat, Money::of('150.00', 'EUR'), validFrom: $decemberFrom, validUntil: $january));
+
+    $november = new CommerceContext($channel->id, Currency::of('EUR'), 'en', null, [], new DateTimeImmutable('2026-11-15T12:00:00Z'));
+    $december = new CommerceContext($channel->id, Currency::of('EUR'), 'en', null, [], new DateTimeImmutable('2026-12-15T12:00:00Z'));
+    $nextYear = new CommerceContext($channel->id, Currency::of('EUR'), 'en', null, [], new DateTimeImmutable('2027-01-15T12:00:00Z'));
+
+    [$jacketNovember] = Pricing::prices()->resolveMany([new ResolvePrice($jacket, 1)], $november);
+    [$jacketDecember] = Pricing::prices()->resolveMany([new ResolvePrice($jacket, 1)], $december);
+    [$coatDecember] = Pricing::prices()->resolveMany([new ResolvePrice($coat, 1)], $december);
+    [$coatNovember] = Pricing::prices()->resolveMany([new ResolvePrice($coat, 1)], $november);
+
+    expect($jacketNovember->unit->toDecimal())->toBe('100.00')
+        ->and($jacketNovember->source)->toBe('price_list:retail')
+        ->and($jacketDecember->unit->toDecimal())->toBe('80.00')
+        ->and($coatDecember->unit->toDecimal())->toBe('150.00')
+        ->and($coatNovember->unit->toDecimal())->toBe('100.00');
+
+    $januaryJacket = Pricing::prices()->explain(new ExplainPrice($jacket, 1, $nextYear));
+    $derived = array_values(array_filter(
+        $januaryJacket->candidates,
+        static fn (PriceCandidate $candidate): bool => $candidate->amount->toDecimal() === '100.00',
+    ));
+    $windows = array_map(
+        static fn (PriceCandidate $candidate): string => ($candidate->validFrom?->format('Y-m-d') ?? '*').'..'.($candidate->validUntil?->format('Y-m-d') ?? '*'),
+        $derived,
+    );
+    sort($windows);
+
+    $coatInDecember = array_values(array_filter(
+        Pricing::prices()->explain(new ExplainPrice($coat, 1, $december))->candidates,
+        static fn (PriceCandidate $candidate): bool => $candidate->verdict !== CandidateVerdict::OutsideWindow,
+    ));
+
+    expect($januaryJacket->price?->unit->toDecimal())->toBe('100.00')
+        ->and($windows)->toBe(['*..2026-12-01', '2027-01-01..*'])
+        ->and($derived[0]->price->value)->not->toBe($derived[1]->price->value)
+        ->and($coatInDecember)->toHaveCount(1)
+        ->and($coatInDecember[0]->amount->toDecimal())->toBe('150.00');
+
+    $live = Pricing::priceLists()->create(new CreatePriceList('live', 'Live', Currency::of('EUR'), [$channel->id]));
+    $boots = SellableRef::of('variant', 'boots');
+    Pricing::prices()->set(new SetPrice($live->id, $boots, Money::of('100.00', 'EUR')));
+    Pricing::stagedPrices()->stage(new StagePrice(
+        $live->id,
+        $boots,
+        Money::of('150.00', 'EUR'),
+        validFrom: $decemberFrom,
+        validUntil: $january,
+        batchCode: 'dec-live',
+    ));
+
+    $simulate = static fn (CommerceContext $context): string => Pricing::stagedPrices()->simulate(SimulateStagedPrices::forSellables(
+        context: $context,
+        sellables: [FakeSellables::snapshot($boots, Money::of('100.00', 'EUR'))],
+        batchCode: 'dec-live',
+    ))->lines[0]->stagedUnitPrice->toDecimal();
+
+    $novemberLive = Pricing::stagedPrices()->simulate(SimulateStagedPrices::forSellables(
+        context: $november,
+        sellables: [FakeSellables::snapshot($boots, Money::of('100.00', 'EUR'))],
+        batchCode: 'dec-live',
+    ));
+
+    expect($novemberLive->lines[0]->liveUnitPrice?->toDecimal())->toBe('100.00')
+        ->and($novemberLive->lines[0]->stagedUnitPrice->toDecimal())->toBe('100.00')
+        ->and($simulate($december))->toBe('150.00')
+        ->and($simulate($nextYear))->toBe('100.00');
 });
