@@ -124,7 +124,7 @@ it('requires the corex CI controls that apply to this repository', function (): 
         ->and($raw)->toContain('composer validate --strict');
 
     $packman = file_get_contents($root.'/.github/actions/setup-packman/action.yml');
-    expect($packman)->toBeString()->toContain('ref: v0.1.1');
+    expect($packman)->toBeString()->toContain('ref: v0.1.2');
 
     foreach (['.github/workflows/ci.yml', '.github/actions/setup-packman/action.yml', '.github/actions/setup-php/action.yml'] as $relative) {
         assertThirdPartyActionsArePinned($root.'/'.$relative);
