@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Commerz\Sales\Payments\Internal;
 
 use Commerz\Errors\InvalidCommand;
+use Commerz\Money\Currency;
 use Commerz\Money\Money;
 use Commerz\Operations\Contracts\OperationReceipts;
 use Commerz\Operations\Contracts\Transactions;
@@ -13,6 +14,8 @@ use Commerz\Ports\StoredValue\Contracts\StoredValueTender;
 use Commerz\Ports\StoredValue\Data\CaptureStoredValue;
 use Commerz\Ports\StoredValue\Data\HoldStoredValue;
 use Commerz\Ports\StoredValue\Data\ReleaseStoredValue;
+use Commerz\Sales\Common\Internal\Lease;
+use Commerz\Sales\Configuration\SalesOptions;
 use Commerz\Sales\Gateways\Data\GatewayAuthorizeRequest;
 use Commerz\Sales\Gateways\Data\GatewayCaptureRequest;
 use Commerz\Sales\Gateways\Data\GatewayCaptureResult;
@@ -41,7 +44,11 @@ use Commerz\Sales\Payments\Enums\PaymentSessionKind;
 use Commerz\Sales\Payments\Enums\PaymentSessionStatus;
 use Commerz\Sales\Payments\Exceptions\CaptureExceedsAuthorization;
 use Commerz\Sales\Payments\Exceptions\InvalidPaymentSessionState;
+use Commerz\Sales\Payments\Exceptions\PaymentInProgress;
 use Commerz\Sales\Payments\Exceptions\PaymentOutcomeUnknown;
+use Commerz\Time\PgTimestamp;
+use DateTimeImmutable;
+use DateTimeZone;
 use JsonException;
 use LogicException;
 use Override;
@@ -74,6 +81,7 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
         private StoredValueTender $storedValue,
         private PaymentWorkflow $workflow,
         private PaymentCollectionJournal $journal,
+        private SalesOptions $config,
     ) {}
 
     #[Override]
@@ -252,7 +260,7 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
         } catch (PaymentDeclined $e) {
             $this->journal->finishSession($session, 1, fn (PaymentCollectionRow $collection, PaymentSessionRow $current): PaymentSessionRow => $this->journal->updateSession(
                 $current->id,
-                ['status' => PaymentSessionStatus::Failed->value, 'capture_closed' => true] + PaymentJournal::error($e),
+                $this->releasing(['status' => PaymentSessionStatus::Failed->value, 'capture_closed' => true] + PaymentJournal::error($e)),
             ));
 
             throw $e;
@@ -272,7 +280,7 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
 
         // Tx B: fenced finish.
         $this->journal->finishSession($session, 1, function (PaymentCollectionRow $collection, PaymentSessionRow $current) use ($result): PaymentSessionRow {
-            $columns = [];
+            $columns = $this->releasing([]);
 
             if ($result->externalId !== null && $current->externalId === null) {
                 $columns['external_id'] = $result->externalId;
@@ -371,8 +379,13 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
                     throw new InvalidCommand('additionalAmount', "must be in {$session->currency->code}, the currency of the session", 'sales.currency_mismatch');
                 }
 
+                // A fresh lease is another attempt still at the gateway. Finishing this attempt happens later, in finishSession.
+                if (Lease::isFresh($session->claimedAt, $this->config->leaseSeconds)) {
+                    throw new PaymentInProgress($session->id->value);
+                }
+
                 $leased = $this->journal->leaseSession($session);
-                $newTotal = Money::ofMinor($session->authorized + $command->additionalAmount->amountMinor, $session->currency);
+                $newTotal = Money::ofMinor($session->authorized, $session->currency)->plus($command->additionalAmount);
                 $request = new GatewayIncrementalAuthRequest(
                     reference: 'incauth:'.$leased->id->value.':'.$leased->attempts,
                     paymentReference: $leased->reference,
@@ -410,32 +423,28 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
         try {
             $result = $this->workflow->incrementalAuthorizeAtGateway($gatewayKey, $request);
         } catch (PaymentDeclined $e) {
+            $this->releaseSessionLease($claimed, $attempt);
+
             throw $e;
         } catch (Throwable $e) {
+            $this->releaseSessionLease($claimed, $attempt);
+
             throw new PaymentOutcomeUnknown($claimed->id->value, $gatewayKey, $e);
         }
 
-        if ($result->status !== GatewayPaymentStatus::Authorized) {
-            throw new InvalidGatewayResult($gatewayKey, "incremental authorization must return status 'authorized', got '{$result->status->value}'");
-        }
+        try {
+            $newAuthorizedMinor = $this->incrementalAuthorizedMinor($claimed, $gatewayKey, $request, $result);
+        } catch (InvalidGatewayResult $e) {
+            $this->releaseSessionLease($claimed, $attempt);
 
-        $newAuthorizedMinor = $result->authorized !== null
-            ? $result->authorized->amountMinor
-            : $request->newAuthorizedTotal->amountMinor;
-
-        if ($result->authorized !== null && ! $result->authorized->currency->equals($claimed->currency)) {
-            throw new InvalidGatewayResult($gatewayKey, 'incremental authorization returned mismatched currency');
-        }
-
-        if ($newAuthorizedMinor < $claimed->authorized) {
-            throw new InvalidGatewayResult($gatewayKey, 'incremental authorization decreased authorized amount');
+            throw $e;
         }
 
         $this->journal->finishSession($claimed, $attempt, function (PaymentCollectionRow $collection, PaymentSessionRow $current) use ($result, $newAuthorizedMinor): PaymentSessionRow {
-            $columns = [
+            $columns = $this->releasing([
                 'authorized_minor' => max($current->authorized, $newAuthorizedMinor),
                 'amount_minor' => max($current->amount, $newAuthorizedMinor),
-            ];
+            ]);
 
             if ($result->meta !== []) {
                 $columns['meta'] = PaymentJournal::json($result->meta + $current->meta);
@@ -612,17 +621,22 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
                     $command->lineItems !== [],
                 );
 
-                $remainingMinor = max(0, $session->authorized - $session->captured);
-                $remaining = Money::ofMinor($remainingMinor, $session->currency);
+                $inFlightMinor = self::inFlightMinor($this->journal->captures($session->id), $session->currency);
+                $reserved = Money::ofMinor($session->captured, $session->currency)
+                    ->plus(Money::ofMinor($inFlightMinor, $session->currency));
+                $remaining = $session->authorized >= $reserved->amountMinor
+                    ? Money::ofMinor($session->authorized, $session->currency)->minus($reserved)
+                    : Money::zero($session->currency);
                 $amount = $command->amount ?? $remaining;
 
                 if (! $amount->isPositive()) {
                     throw new CaptureExceedsAuthorization($session->id->value, $amount, $remaining);
                 }
 
-                $isOvercapture = ($session->captured + $amount->amountMinor) > $session->authorized;
+                $isOvercapture = Money::ofMinor($session->captured, $session->currency)->plus($amount)->amountMinor > $session->authorized;
 
-                if ($isOvercapture && ! $capabilities->overcapture) {
+                // In-flight rows already reserve their amount, including when the gateway allows a later overcapture.
+                if ($amount->amountMinor > $remaining->amountMinor && ($inFlightMinor > 0 || ! $capabilities->overcapture)) {
                     throw new CaptureExceedsAuthorization($session->id->value, $amount, $remaining);
                 }
 
@@ -708,7 +722,7 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
                     'is_final_capture' => $closed,
                 ]);
 
-                $newCaptured = $session->captured + $capturedMinor;
+                $newCaptured = Money::ofMinor($session->captured, $session->currency)->plus(Money::ofMinor($capturedMinor, $session->currency))->amountMinor;
                 $nextSessionStatus = $closed ? PaymentSessionStatus::Captured : PaymentSessionStatus::PartiallyCaptured;
 
                 $this->journal->updateSession($session->id, [
@@ -813,7 +827,7 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
                     return $session;
                 }
 
-                if (! PaymentCollectionStateMachine::canVoid($session)) {
+                if (! PaymentCollectionStateMachine::canVoid($session) || self::inFlightMinor($this->journal->captures($session->id), $session->currency) > 0) {
                     throw new InvalidPaymentSessionState($session->id->value, $session->status->value, 'session cannot be voided');
                 }
 
@@ -864,20 +878,26 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
         try {
             $result = $this->workflow->voidAtGateway($gatewayKey, $request);
         } catch (PaymentDeclined $e) {
+            $this->releaseSessionLease($claimed, $attempt);
+
             throw $e;
         } catch (Throwable $e) {
+            $this->releaseSessionLease($claimed, $attempt);
+
             throw new PaymentOutcomeUnknown($claimed->id->value, $gatewayKey, $e);
         }
 
         if ($result->status !== GatewayPaymentStatus::Cancelled) {
+            $this->releaseSessionLease($claimed, $attempt);
+
             throw new InvalidGatewayResult($gatewayKey, "void must return status 'cancelled', got '{$result->status->value}'");
         }
 
         $this->journal->finishSession($claimed, $attempt, function (PaymentCollectionRow $collection, PaymentSessionRow $current) use ($result): PaymentSessionRow {
-            $columns = [
+            $columns = $this->releasing([
                 'status' => PaymentSessionStatus::Voided->value,
                 'capture_closed' => true,
-            ];
+            ]);
 
             if ($result->meta !== []) {
                 $columns['meta'] = PaymentJournal::json($result->meta + $current->meta);
@@ -892,7 +912,7 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
     private function markSessionUnknown(PaymentSessionRow $session, int $attempt, Throwable $error): void
     {
         $this->journal->finishSession($session, $attempt, fn (PaymentCollectionRow $collection, PaymentSessionRow $current): PaymentSessionRow => $current->status === PaymentSessionStatus::Authorizing
-            ? $this->journal->updateSession($current->id, ['status' => PaymentSessionStatus::Unknown->value] + PaymentJournal::error($error))
+            ? $this->journal->updateSession($current->id, $this->releasing(['status' => PaymentSessionStatus::Unknown->value] + PaymentJournal::error($error)))
             : $current);
     }
 
@@ -903,8 +923,9 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
             $result->externalId !== null && ! self::isPrintable($result->externalId) => 'the external id must be 1..191 bytes of printable UTF-8',
             $result->externalId !== null && $session->externalId !== null && $result->externalId !== $session->externalId => 'the external id of the session changed',
             $result->externalId !== null && $this->journal->externalIdTaken($session, $result->externalId) => 'the external id belongs to another session',
-            $result->authorized !== null && ! $result->authorized->currency->equals($session->currency) => 'the authorized amount currency does not match the session',
-            $result->captured !== null && ! $result->captured->currency->equals($session->currency) => 'the captured amount currency does not match the session',
+            ! self::fitsSession($result->authorized, $session) => 'the authorized amount is not within the session in its currency',
+            ! self::fitsSession($result->captured, $session) => 'the captured amount is not within the session in its currency',
+            $result->status === GatewayPaymentStatus::Captured && ($result->captured === null ? $session->amount <= 0 : ! $result->captured->isPositive()) => 'a captured result must be greater than zero',
             $result->actionUrl !== null && (strlen($result->actionUrl) > 2048 || preg_match('#\Ahttps?://[^\s\x00-\x1F\x7F]+\z#i', $result->actionUrl) !== 1) => 'the action url must be an http(s) url of at most 2048 bytes',
             $result->status === GatewayPaymentStatus::RequiresAction && $result->actionUrl === null => 'an action is required without an action url',
             ! self::isMeta($result->meta) => 'meta must map string keys to scalars representable as PostgreSQL JSON without NUL',
@@ -922,6 +943,8 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
         $reason = match (true) {
             $result->externalId !== null && ! self::isPrintable($result->externalId) => 'the capture external id must be 1..191 bytes of printable UTF-8',
             ! $result->captured->currency->equals($capture->currency) => 'the captured amount currency does not match the capture request',
+            $result->captured->isNegative() => 'the captured amount must not be negative',
+            $result->captured->amountMinor > $capture->amount => 'the captured amount is greater than the amount reserved for the capture',
             $result->status === GatewayPaymentStatus::Captured && ! $result->captured->isPositive() => 'a captured result must report a positive captured amount',
             ! self::isMeta($result->meta) => 'meta must map string keys to scalars representable as PostgreSQL JSON without NUL',
             default => null,
@@ -953,5 +976,89 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
         }
 
         return true;
+    }
+
+    /**
+     * Minor units already reserved by capture rows that have not reached a terminal success or failure.
+     *
+     * @param  list<PaymentCaptureRow>  $captures
+     */
+    private static function inFlightMinor(array $captures, Currency $currency): int
+    {
+        $total = Money::zero($currency);
+
+        foreach ($captures as $capture) {
+            if (! in_array($capture->status, [PaymentCaptureStatus::Initiating, PaymentCaptureStatus::Pending, PaymentCaptureStatus::Unknown], true)) {
+                continue;
+            }
+
+            $total = $total->plus(Money::ofMinor($capture->amount, $currency));
+        }
+
+        return $total->amountMinor;
+    }
+
+    /** @throws InvalidGatewayResult */
+    private function incrementalAuthorizedMinor(
+        PaymentSessionRow $session,
+        string $gateway,
+        GatewayIncrementalAuthRequest $request,
+        GatewayPaymentResult $result,
+    ): int {
+        if ($result->status !== GatewayPaymentStatus::Authorized) {
+            throw new InvalidGatewayResult($gateway, "incremental authorization must return status 'authorized', got '{$result->status->value}'");
+        }
+
+        if ($result->authorized !== null && ! $result->authorized->currency->equals($session->currency)) {
+            throw new InvalidGatewayResult($gateway, 'incremental authorization returned mismatched currency');
+        }
+
+        $newAuthorizedMinor = $result->authorized !== null
+            ? $result->authorized->amountMinor
+            : $request->newAuthorizedTotal->amountMinor;
+
+        if ($newAuthorizedMinor < $session->authorized) {
+            throw new InvalidGatewayResult($gateway, 'incremental authorization decreased authorized amount');
+        }
+
+        if ($newAuthorizedMinor > $request->newAuthorizedTotal->amountMinor) {
+            throw new InvalidGatewayResult($gateway, 'incremental authorization exceeds the requested total');
+        }
+
+        return $newAuthorizedMinor;
+    }
+
+    /** Drops the session lease so the next sequential gateway attempt is not blocked by this one. */
+    private function releaseSessionLease(PaymentSessionRow $claimed, int $attempt): void
+    {
+        $this->journal->finishSession(
+            $claimed,
+            $attempt,
+            fn (PaymentCollectionRow $collection, PaymentSessionRow $current): PaymentSessionRow => $this->journal->updateSession($current->id, $this->releasing([])),
+        );
+    }
+
+    /**
+     * @param  array<string, scalar|null>  $columns
+     * @return array<string, scalar|null>
+     */
+    private function releasing(array $columns): array
+    {
+        return $columns + ['claimed_at' => $this->releasedClaimAt()];
+    }
+
+    private function releasedClaimAt(): string
+    {
+        $seconds = $this->config->leaseSeconds + 1;
+
+        return (new DateTimeImmutable('now', new DateTimeZone('UTC')))
+            ->modify("-{$seconds} seconds")
+            ->format(PgTimestamp::FORMAT);
+    }
+
+    private static function fitsSession(?Money $amount, PaymentSessionRow $session): bool
+    {
+        return $amount === null
+            || ($amount->currency->equals($session->currency) && ! $amount->isNegative() && $amount->amountMinor <= $session->amount);
     }
 }
