@@ -116,9 +116,9 @@ return new class extends CommerzMigration
             CREATE UNIQUE INDEX "$oGroupSellerUq" ON "$orders"(order_group_id, seller_ref) WHERE order_group_id IS NOT NULL;
             ALTER TABLE "$placements"
                 ADD CONSTRAINT "$pOrderCartFk" FOREIGN KEY (order_id, cart_id)
-                    REFERENCES "$orders"(id, cart_id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
+                    REFERENCES "$orders"(id, cart_id) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED,
                 ADD CONSTRAINT "$pGroupCartFk" FOREIGN KEY (order_group_id, cart_id)
-                    REFERENCES "$groups"(id, cart_id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;
+                    REFERENCES "$groups"(id, cart_id) ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED;
             CREATE TABLE "$allocations" (
                 id uuid CONSTRAINT "$aPk" PRIMARY KEY,
                 order_group_id uuid NOT NULL CONSTRAINT "$aGroupFk" REFERENCES "$groups"(id) ON DELETE RESTRICT,
