@@ -96,7 +96,7 @@ it('requires the corex CI controls that apply to this repository', function (): 
     $tests = workflowMap($jobs['tests'] ?? null);
     $strategy = workflowMap($tests['strategy'] ?? null);
     $matrix = workflowMap($strategy['matrix'] ?? null);
-    expect($matrix['php'] ?? null)->toBe(['8.4', '8.5', '8.6']);
+    expect($matrix['php'] ?? null)->toBe(['8.5', '8.6']);
 
     $postgres = workflowMap($jobs['tests-pg'] ?? null);
     $postgresMatrix = workflowMap(workflowMap($postgres['strategy'] ?? null)['matrix'] ?? null);
@@ -124,7 +124,7 @@ it('requires the corex CI controls that apply to this repository', function (): 
         ->and($raw)->toContain('composer validate --strict');
 
     $packman = file_get_contents($root.'/.github/actions/setup-packman/action.yml');
-    expect($packman)->toBeString()->toContain('ref: v0.1.2');
+    expect($packman)->toBeString()->toContain('ref: 909b7472e57af20eb65e85bbc7434a2c912655bb');
 
     foreach (['.github/workflows/ci.yml', '.github/actions/setup-packman/action.yml', '.github/actions/setup-php/action.yml'] as $relative) {
         assertThirdPartyActionsArePinned($root.'/'.$relative);
@@ -139,7 +139,7 @@ it('requires the corex CI controls that apply to this repository', function (): 
         ->and($compatibility)->toContain('8.6')
         ->and($compatibility)->toContain('16')
         ->and($compatibility)->toContain('19')
-        ->and($rootManifest)->toBeString()->toContain('>=8.4 <8.7')->not->toContain('<8.6')
+        ->and($rootManifest)->toBeString()->toContain('>=8.5 <8.7')->not->toContain('<8.6')
         ->and($compose)->toBeString()->toContain('image: postgres:19');
 });
 

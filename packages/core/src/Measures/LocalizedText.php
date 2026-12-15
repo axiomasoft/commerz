@@ -50,6 +50,10 @@ final readonly class LocalizedText
             }
         }
 
-        return $this->texts[array_key_first($this->texts)];
+        foreach ($this->texts as $text) {
+            return $text;
+        }
+
+        return '';
     }
 }
