@@ -1051,7 +1051,7 @@ final readonly class DatabasePaymentCollections implements PaymentCollections
     {
         $seconds = $this->config->leaseSeconds + 1;
 
-        return (new DateTimeImmutable('now', new DateTimeZone('UTC')))
+        return new DateTimeImmutable('now', new DateTimeZone('UTC'))
             ->modify("-{$seconds} seconds")
             ->format(PgTimestamp::FORMAT);
     }

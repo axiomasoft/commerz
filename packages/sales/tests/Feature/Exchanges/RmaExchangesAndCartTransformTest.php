@@ -429,6 +429,17 @@ beforeEach(function (): void {
     SQL);
 
     $db->statement(<<<'SQL'
+        create table cmz_cart_placements (
+            cart_id text primary key references cmz_carts(id) on delete restrict,
+            mode text not null,
+            order_id text unique,
+            order_group_id text unique,
+            created_at text not null,
+            unique (cart_id, mode)
+        )
+    SQL);
+
+    $db->statement(<<<'SQL'
         create table cmz_order_lines (
             id text primary key,
             order_id text not null references cmz_orders(id) on delete cascade,

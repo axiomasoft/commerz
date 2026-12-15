@@ -557,7 +557,9 @@ final class TooManyCartLines extends \Commerz\Errors\InvalidCommand implements \
 |---|---|---|---|
 | [`Checkout`](#type-commerz-sales-checkout-contracts-checkout) | interface | api | 0.1 |
 | [`OrderSplitterPort`](#type-commerz-sales-checkout-contracts-ordersplitterport) | interface | spi (implement) | 0.1 |
+| [`CheckoutGroupAllocationView`](#type-commerz-sales-checkout-data-checkoutgroupallocationview) | class | api | 0.1 |
 | [`PlaceOrder`](#type-commerz-sales-checkout-data-placeorder) | class | api | 0.1 |
+| [`PlacedOrderGroup`](#type-commerz-sales-checkout-data-placedordergroup) | class | api | 0.1 |
 | [`CartAlreadyPlaced`](#type-commerz-sales-checkout-exceptions-cartalreadyplaced) | class | api | 0.1 |
 | [`CartChanged`](#type-commerz-sales-checkout-exceptions-cartchanged) | class | api | 0.1 |
 | [`CartEmpty`](#type-commerz-sales-checkout-exceptions-cartempty) | class | api | 0.1 |
@@ -575,6 +577,8 @@ Turns a cart into an order.
 interface Checkout {
     // Places the cart in one transaction (ORD-01, ORD-02): the snapshot of its quote becomes the order with a number, the physical lines are reserved without a deadline, the applied promotions are counted and the cart is converted. Any failure leaves nothing behind. A cart becomes at most one order: a repeat with the same idempotency key returns that order, a repeat without one fails with `CartAlreadyPlaced`. Payment is a separate command.
     place(\Commerz\Sales\Checkout\Data\PlaceOrder $command): \Commerz\Sales\Orders\Data\OrderView;
+    // Places one child order per seller in a single transaction.
+    placeGroup(\Commerz\Sales\Checkout\Data\PlaceOrder $command): \Commerz\Sales\Checkout\Data\PlacedOrderGroup;
 }
 ```
 
@@ -591,6 +595,26 @@ interface OrderSplitterPort {
 }
 ```
 
+### CheckoutGroupAllocationView {#type-commerz-sales-checkout-data-checkoutgroupallocationview}
+
+`Commerz\Sales\Checkout\Data\CheckoutGroupAllocationView`
+
+```php
+final readonly class CheckoutGroupAllocationView {
+    public readonly \Commerz\Money\Money $captured;
+    public readonly \Commerz\Money\Money $delivery;
+    public readonly \Commerz\Money\Money $discount;
+    public readonly \Commerz\Sales\Orders\Data\OrderId $orderId;
+    public readonly \Commerz\Money\Money $refunded;
+    public readonly \Commerz\Identity\SellerRef $sellerRef;
+    public readonly \Commerz\Sales\Orders\Enums\OrderState $status;
+    public readonly \Commerz\Money\Money $subtotal;
+    public readonly \Commerz\Money\Money $tax;
+    public readonly \Commerz\Money\Money $total;
+    __construct(\Commerz\Sales\Orders\Data\OrderId $orderId, \Commerz\Identity\SellerRef $sellerRef, \Commerz\Money\Money $subtotal, \Commerz\Money\Money $discount, \Commerz\Money\Money $delivery, \Commerz\Money\Money $tax, \Commerz\Money\Money $total, \Commerz\Money\Money $captured, \Commerz\Money\Money $refunded, \Commerz\Sales\Orders\Enums\OrderState $status);
+}
+```
+
 ### PlaceOrder {#type-commerz-sales-checkout-data-placeorder}
 
 `Commerz\Sales\Checkout\Data\PlaceOrder`
@@ -604,6 +628,22 @@ final readonly class PlaceOrder {
     public readonly \Commerz\Money\Money $expectedTotal;
     public readonly ?\Commerz\Identity\IdempotencyKey $idempotencyKey;
     __construct(\Commerz\Sales\Carts\Data\CartId $cart, \Commerz\Money\Money $expectedTotal, ?\Commerz\Identity\IdempotencyKey $idempotencyKey = null, ?\Commerz\Identity\ActorRef $actor = null);
+}
+```
+
+### PlacedOrderGroup {#type-commerz-sales-checkout-data-placedordergroup}
+
+`Commerz\Sales\Checkout\Data\PlacedOrderGroup`
+
+```php
+final readonly class PlacedOrderGroup {
+    public readonly array $allocations;
+    public readonly \Commerz\Sales\Carts\Data\CartId $cartId;
+    public readonly \Commerz\Money\Currency $currency;
+    public readonly string $groupId;
+    public readonly array $orders;
+    public readonly \Commerz\Money\Money $total;
+    __construct(string $groupId, \Commerz\Sales\Carts\Data\CartId $cartId, \Commerz\Money\Currency $currency, \Commerz\Money\Money $total, array $orders, array $allocations);
 }
 ```
 
@@ -804,10 +844,11 @@ final readonly class SalesOptions implements \Packman\Config\Contracts\OptionsFa
     public readonly int $leaseSeconds;
     public readonly int $maxCartLines;
     public readonly int $maxLineQuantity;
+    public readonly bool $multiOrderSplit;
     public readonly string $numberGenerator;
     public readonly ?int $paymentDueMinutes;
     public readonly bool $requireDelivery;
-    __construct(int $maxCartLines = 250, int $maxLineQuantity = 100000, bool $requireDelivery = true, string $numberGenerator = 'sequence', ?int $paymentDueMinutes = 4320, int $expireBatch = 100, int $leaseSeconds = 120);
+    __construct(int $maxCartLines = 250, int $maxLineQuantity = 100000, bool $requireDelivery = true, string $numberGenerator = 'sequence', ?int $paymentDueMinutes = 4320, int $expireBatch = 100, int $leaseSeconds = 120, bool $multiOrderSplit = false);
     static fromArray(array $config, string $path = 'commerz-sales'): self;
 }
 ```
