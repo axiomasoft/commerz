@@ -15,7 +15,8 @@ use Packman\Schema\Data\Compiler\ConstraintNames;
 uses(RefreshDatabase::class);
 
 const SALES_TABLES = [
-    'carts', 'cart_lines', 'orders', 'order_lines', 'order_events',
+    'carts', 'cart_lines', 'cart_placements', 'orders', 'order_groups', 'order_group_allocations',
+    'order_lines', 'order_events',
     'order_changes', 'order_change_actions',
     'fulfillments', 'fulfillment_lines', 'fulfillment_orders', 'fulfillment_order_lines',
     'returns', 'return_lines',
@@ -145,16 +146,23 @@ function slsCart(array $extra = []): string
 function slsOrder(?string $cart = null, array $extra = []): string
 {
     $id = Uuid7::generate();
+    $cartId = $cart ?? slsCart();
 
-    slsInsert('orders', [
-        'id' => $id, 'number' => 'ORD-'.random_int(1000, 999999), 'store_id' => Uuid7::generate(), 'channel_id' => Uuid7::generate(),
-        'cart_id' => $cart ?? slsCart(), 'origin' => 'cart', 'state' => 'placed', 'payment_state' => 'unpaid', 'fulfillment_state' => 'unfulfilled',
-        'currency' => 'RUB', 'locale' => 'ru-RU', 'customer_groups' => '[]', 'codes' => '[]',
-        'order_adjustments' => '[]', 'delivery_adjustments' => '[]', 'delivery_tax_lines' => '[]',
-        'subtotal_minor' => 1000, 'discount_total_minor' => 0, 'delivery_total_minor' => 0, 'tax_total_minor' => 0, 'total_minor' => 1000, 'amount_due_minor' => 1000,
-        'quote_fingerprint' => str_repeat('a', 64), 'placed_at' => SALES_NOW,
-        ...$extra,
-    ]);
+    DB::transaction(static function () use ($id, $cartId, $extra): void {
+        DB::table(slsTable('cart_placements'))->insert([
+            'cart_id' => $cartId, 'mode' => 'single', 'order_id' => $id, 'order_group_id' => null, 'created_at' => SALES_NOW,
+        ]);
+
+        DB::table(slsTable('orders'))->insert([
+            'id' => $id, 'number' => 'ORD-'.random_int(1000, 999999), 'store_id' => Uuid7::generate(), 'channel_id' => Uuid7::generate(),
+            'cart_id' => $cartId, 'origin' => 'cart', 'state' => 'placed', 'payment_state' => 'unpaid', 'fulfillment_state' => 'unfulfilled',
+            'currency' => 'RUB', 'locale' => 'ru-RU', 'customer_groups' => '[]', 'codes' => '[]',
+            'order_adjustments' => '[]', 'delivery_adjustments' => '[]', 'delivery_tax_lines' => '[]',
+            'subtotal_minor' => 1000, 'discount_total_minor' => 0, 'delivery_total_minor' => 0, 'tax_total_minor' => 0, 'total_minor' => 1000, 'amount_due_minor' => 1000,
+            'quote_fingerprint' => str_repeat('a', 64), 'placed_at' => SALES_NOW,
+            ...$extra,
+        ]);
+    });
 
     return $id;
 }
@@ -342,7 +350,7 @@ it('places at most one order per cart (ORD-01) and keeps the number unique per s
     $store = Uuid7::generate();
     slsOrder($cart, ['store_id' => $store, 'number' => 'ORD-1001']);
 
-    expect(fn () => slsOrder($cart))->toThrow(UniqueConstraintViolationException::class, ConstraintNames::unique(slsTable('orders'), 'cart_id'))
+    expect(fn () => slsOrder($cart))->toThrow(UniqueConstraintViolationException::class, ConstraintNames::primary(slsTable('cart_placements')))
         ->and(fn () => slsOrder(null, ['store_id' => $store, 'number' => 'ORD-1001']))->toThrow(UniqueConstraintViolationException::class, ConstraintNames::unique(slsTable('orders'), ['store_id', 'number']))
         ->and(slsSqlState(static fn () => slsOrder(null, ['number' => 'ORD-1001'])))->toBeNull() // another store numbers on its own
         ->and(slsSqlState(static fn () => slsOrder(Uuid7::generate())))->toBe(SLS_FOREIGN);
@@ -420,6 +428,7 @@ it('removes lines and events with their order on a fresh migration but never an 
 
     DB::table(slsTable('payments'))->delete();
     DB::table(slsTable('orders'))->where('id', $order)->delete();
+    DB::table(slsTable('cart_placements'))->where('order_id', $order)->delete();
 
     expect(DB::table(slsTable('order_lines'))->where('id', $line)->count())->toBe(0)
         ->and(DB::table(slsTable('order_events'))->where('order_id', $order)->count())->toBe(0);
