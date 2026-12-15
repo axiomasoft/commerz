@@ -93,7 +93,7 @@ return new class extends CommerzMigration
                 FOREIGN KEY (order_group_id, seller_ref, order_id)
                     REFERENCES "$orders"(order_group_id, seller_ref, id) ON DELETE RESTRICT
             );
-            CREATE FUNCTION "$sync"() RETURNS trigger LANGUAGE plpgsql AS \$fn\$
+            CREATE OR REPLACE FUNCTION "$sync"() RETURNS trigger LANGUAGE plpgsql AS \$fn\$
             BEGIN
                 IF TG_TABLE_NAME = '$collections' THEN
                     UPDATE "$allocations" SET captured_minor = captured_minor + (NEW.captured_minor - OLD.captured_minor),
@@ -136,7 +136,7 @@ return new class extends CommerzMigration
         $this->db()->unprepared(<<<SQL
             DROP TRIGGER sync_checkout_allocation ON "{$this->table('payment_collections')}";
             DROP TRIGGER sync_checkout_allocation ON "$orders";
-            DROP FUNCTION "{$this->table('checkout_sync_allocation')}"();
+            DROP FUNCTION IF EXISTS "{$this->table('checkout_sync_allocation')}"();
             DROP TABLE "{$this->table('order_group_allocations')}";
             ALTER TABLE "$placements" DROP CONSTRAINT "{$placements}_order_cart_fk", DROP CONSTRAINT "{$placements}_group_cart_fk";
             DROP INDEX "{$orders}_single_cart_uidx";
