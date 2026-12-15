@@ -30,6 +30,8 @@ use Commerz\Promotions\Campaigns\Enums\CampaignStatus;
 use Commerz\Promotions\Campaigns\Exceptions\CampaignBudgetExceeded;
 use Commerz\Promotions\Configuration\PromotionsOptions;
 use Commerz\Promotions\Definitions\Data\CreatePromotion;
+use Commerz\Promotions\Definitions\Data\ExplainPromotions;
+use Commerz\Promotions\Definitions\Data\PromotionVerdict;
 use Commerz\Promotions\Evaluation\Internal\NearMissEvaluator;
 use Commerz\Promotions\Facades\Promotions;
 use Commerz\Promotions\Rules\Data\RuleSpec;
@@ -411,6 +413,133 @@ it('enforces shared CampaignBudget spend_cap_minor and usage_cap atomically acro
         ->and(Promotions::campaigns()->update(new UpdateCampaign($campaign->id, spendCap: Money::of('2000.00', 'RUB')))->budget->spendCapMinor)->toBe(200_000)
         ->and(Promotions::campaigns()->list(new ListCampaigns(status: CampaignStatus::Active))->items)->toHaveCount(1)
         ->and(Promotions::campaigns()->archive(new ArchiveCampaign($campaign->id))->status)->toBe(CampaignStatus::Archived);
+});
+
+it('does not stack two promotions past the campaign cap already taken in this quote', function (): void {
+    $usage = app(PromotionUsage::class);
+    $overChannel = p2Channel();
+    $overCampaign = Promotions::campaigns()->create(new CreateCampaign(
+        code: 'cap-over',
+        name: 'Cap Over',
+        currency: Currency::of('RUB'),
+        spendCap: Money::of('1000.00', 'RUB'),
+    ));
+
+    Promotions::promotions()->create(new CreatePromotion(
+        code: 'wide-600',
+        name: 'Wide 600',
+        stage: PromotionStage::Cart,
+        activator: 'automatic',
+        channels: [$overChannel],
+        effects: [new RuleSpec('order.fixed_off', ['amount' => Money::of('600.00', 'RUB')])],
+        priority: 20,
+        campaignId: $overCampaign->id,
+    ));
+    Promotions::promotions()->create(new CreatePromotion(
+        code: 'later-600',
+        name: 'Later 600',
+        stage: PromotionStage::Cart,
+        activator: 'automatic',
+        channels: [$overChannel],
+        effects: [new RuleSpec('order.fixed_off', ['amount' => Money::of('600.00', 'RUB')])],
+        priority: 10,
+        campaignId: $overCampaign->id,
+    ));
+
+    $overInput = p2QuoteInput($overChannel, [['id' => '1', 'price' => '2000.00']]);
+    $over = app(QuotePipeline::class)->run($overInput);
+    $overWhy = Promotions::promotions()->explain(new ExplainPromotions($overInput));
+
+    expect($over->totals->discountTotal->toDecimal())->toBe('600.00')
+        ->and(array_map(
+            static fn (PromotionVerdict $verdict): string => "{$verdict->code}|{$verdict->kind->value}|".($verdict->reason ?? ''),
+            $overWhy->verdicts,
+        ))->toBe([
+            'wide-600|applied|',
+            'later-600|rejected|campaign_budget_exhausted',
+        ]);
+
+    $usage->consume(new ConsumePromotionUsage('order:over-cap', null, $over->appliedPromotions()));
+    expect(Promotions::campaigns()->budget($overCampaign->id)->spentMinor)->toBe(60_000);
+
+    $fitChannel = p2Channel();
+    $fitCampaign = Promotions::campaigns()->create(new CreateCampaign(
+        code: 'cap-fit',
+        name: 'Cap Fit',
+        currency: Currency::of('RUB'),
+        spendCap: Money::of('1000.00', 'RUB'),
+    ));
+
+    Promotions::promotions()->create(new CreatePromotion(
+        code: 'save-400',
+        name: 'Save 400',
+        stage: PromotionStage::Cart,
+        activator: 'automatic',
+        channels: [$fitChannel],
+        effects: [new RuleSpec('order.fixed_off', ['amount' => Money::of('400.00', 'RUB')])],
+        priority: 20,
+        campaignId: $fitCampaign->id,
+    ));
+    Promotions::promotions()->create(new CreatePromotion(
+        code: 'save-300',
+        name: 'Save 300',
+        stage: PromotionStage::Cart,
+        activator: 'automatic',
+        channels: [$fitChannel],
+        effects: [new RuleSpec('order.fixed_off', ['amount' => Money::of('300.00', 'RUB')])],
+        priority: 10,
+        campaignId: $fitCampaign->id,
+    ));
+
+    $fit = app(QuotePipeline::class)->run(p2QuoteInput($fitChannel, [['id' => '1', 'price' => '2000.00']]));
+    expect($fit->totals->discountTotal->toDecimal())->toBe('700.00')
+        ->and($fit->appliedPromotions())->toHaveCount(2);
+
+    $usage->consume(new ConsumePromotionUsage('order:fit', null, $fit->appliedPromotions()));
+    expect(Promotions::campaigns()->budget($fitCampaign->id)->spentMinor)->toBe(70_000);
+
+    $usesChannel = p2Channel();
+    $usesCampaign = Promotions::campaigns()->create(new CreateCampaign(
+        code: 'cap-uses',
+        name: 'Cap Uses',
+        currency: Currency::of('RUB'),
+        spendCap: Money::of('1000.00', 'RUB'),
+        usageCap: 1,
+    ));
+
+    Promotions::promotions()->create(new CreatePromotion(
+        code: 'first-use',
+        name: 'First Use',
+        stage: PromotionStage::Cart,
+        activator: 'automatic',
+        channels: [$usesChannel],
+        effects: [new RuleSpec('order.fixed_off', ['amount' => Money::of('10.00', 'RUB')])],
+        priority: 20,
+        campaignId: $usesCampaign->id,
+    ));
+    Promotions::promotions()->create(new CreatePromotion(
+        code: 'later-use',
+        name: 'Later Use',
+        stage: PromotionStage::Cart,
+        activator: 'automatic',
+        channels: [$usesChannel],
+        effects: [new RuleSpec('order.fixed_off', ['amount' => Money::of('10.00', 'RUB')])],
+        priority: 10,
+        campaignId: $usesCampaign->id,
+    ));
+
+    $usesInput = p2QuoteInput($usesChannel, [['id' => '1', 'price' => '2000.00']]);
+    $uses = app(QuotePipeline::class)->run($usesInput);
+    $usesWhy = Promotions::promotions()->explain(new ExplainPromotions($usesInput));
+
+    expect($uses->totals->discountTotal->toDecimal())->toBe('10.00')
+        ->and(array_map(
+            static fn (PromotionVerdict $verdict): string => "{$verdict->code}|{$verdict->kind->value}|".($verdict->reason ?? ''),
+            $usesWhy->verdicts,
+        ))->toBe([
+            'first-use|applied|',
+            'later-use|rejected|campaign_usage_cap_reached',
+        ]);
 });
 
 it('supports optional 2-phase coupon holds (hold_on_checkout with TTL: held -> redeemed / released)', function (): void {

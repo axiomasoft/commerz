@@ -400,7 +400,7 @@ final readonly class PaymentCollectionJournal
     ): PaymentSessionRow {
         $captureId = Uuid7::generate();
         $now = PgTimestamp::now($this->clock);
-        $newCaptured = $session->captured + $capture->captured->amountMinor;
+        $newCaptured = Money::ofMinor($session->captured, $session->currency)->plus($capture->captured)->amountMinor;
         $closed = $isFinalCapture || $newCaptured >= $session->authorized;
         $newStatus = $closed ? PaymentSessionStatus::Captured : PaymentSessionStatus::PartiallyCaptured;
 

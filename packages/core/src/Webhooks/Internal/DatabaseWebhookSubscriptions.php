@@ -38,6 +38,7 @@ use Commerz\Webhooks\Events\WebhookSubscriptionDisabled;
 use Commerz\Webhooks\Exceptions\DuplicateWebhookSubscription;
 use Commerz\Webhooks\Exceptions\WebhookDeliveryNotFound;
 use Commerz\Webhooks\Exceptions\WebhookSubscriptionNotFound;
+use DateInterval;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Database\ConnectionInterface;
@@ -51,6 +52,9 @@ use Throwable;
 #[Internal]
 final readonly class DatabaseWebhookSubscriptions implements WebhookSubscriptions
 {
+    /** Not-due window for an in-flight POST; matches the outbound request timeout. */
+    private const int CLAIM_LEASE_SECONDS = 10;
+
     public function __construct(
         private ConnectionResolverInterface $connections,
         private CommerzOptions $options,
@@ -309,32 +313,42 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
         }
 
         $db = $this->db();
-        $outboxRows = $db->table($this->tables->table('outbox_messages'))
-            ->orderBy('id')
-            ->limit($limit)
-            ->get()
-            ->all();
-
-        if ($outboxRows === []) {
-            return 0;
-        }
-
+        $outboxTable = $this->tables->table('outbox_messages');
         $deliveriesTable = $this->tables->table('webhook_deliveries');
         $beforeCount = $db->table($deliveriesTable)->count();
+        $examined = 0;
+        $inserted = 0;
+        $lastId = 0;
+        // A full page of already-enqueued rows must not hide newer events. One call still stops.
+        $examineCap = max($limit, 1000);
 
-        foreach ($outboxRows as $row) {
-            $event = new IntegrationEvent(
-                eventId: Rows::string($row, 'event_id'),
-                type: Rows::string($row, 'type'),
-                version: Rows::int($row, 'version'),
-                aggregateRef: Rows::string($row, 'aggregate_ref'),
-                payload: WebhookRows::mixedMap(Rows::json($row, 'payload')),
-                occurredAt: Rows::date($row, 'occurred_at'),
-            );
-            $this->enqueue($event);
+        while ($examined < $examineCap && $inserted < $limit) {
+            $pageSize = min($limit, $examineCap - $examined);
+            $outboxRows = $db->table($outboxTable)
+                ->where('id', '>', $lastId)
+                ->orderBy('id')
+                ->limit($pageSize)
+                ->get()
+                ->all();
+
+            if ($outboxRows === []) {
+                break;
+            }
+
+            foreach ($outboxRows as $row) {
+                $this->enqueue($this->eventFromOutbox($row));
+                $lastId = Rows::int($row, 'id');
+            }
+
+            $examined += count($outboxRows);
+            $inserted = max(0, $db->table($deliveriesTable)->count() - $beforeCount);
+
+            if (count($outboxRows) < $pageSize) {
+                break;
+            }
         }
 
-        return max(0, $db->table($deliveriesTable)->count() - $beforeCount);
+        return $inserted;
     }
 
     #[Override]
@@ -530,12 +544,22 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
             }
 
             $attempt = Rows::int($deliveryRow, 'attempts') + 1;
+            $leasedUntil = $this->nowUtc()->add(new DateInterval('PT'.self::CLAIM_LEASE_SECONDS.'S'));
+
+            $db->table($this->tables->table('webhook_deliveries'))
+                ->where('id', $deliveryId)
+                ->update([
+                    'attempts' => $attempt,
+                    'available_at' => PgTimestamp::format($leasedUntil),
+                    'updated_at' => $nowStr,
+                ]);
 
             return [
                 'delivery' => WebhookRows::delivery($deliveryRow),
                 'subscription' => WebhookRows::subscription($subscriptionRow),
                 'signing_secret' => Rows::string($subscriptionRow, 'signing_secret'),
                 'attempt' => $attempt,
+                'available_at' => Rows::string($deliveryRow, 'available_at'),
             ];
         });
 
@@ -547,6 +571,7 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
         $subscription = $claimed['subscription'];
         $secret = $claimed['signing_secret'];
         $attempt = $claimed['attempt'];
+        $originalAvailableAt = $claimed['available_at'];
 
         $envelope = [
             'id' => $delivery->eventId,
@@ -578,6 +603,7 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
                 url: $subscription->targetUrl,
                 body: $rawBody,
                 headers: $headers,
+                timeoutSeconds: self::CLAIM_LEASE_SECONDS,
             ));
             $httpStatus = $response->statusCode;
             $succeeded = $response->isSuccessful();
@@ -597,7 +623,7 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
             );
         }
 
-        return $this->transactions->run(function () use ($delivery, $subscription, $attempt, $succeeded, $httpStatus, $errorText): array {
+        return $this->transactions->run(function () use ($delivery, $subscription, $attempt, $originalAvailableAt, $succeeded, $httpStatus, $errorText): array {
             $db = $this->db();
             $nowInstant = $this->nowUtc();
             $nowStr = PgTimestamp::format($nowInstant);
@@ -610,6 +636,7 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
                 $db->table($deliveriesTable)->where('id', $delivery->id->value)->update([
                     'status' => WebhookDeliveryStatus::Delivered->value,
                     'attempts' => $attempt,
+                    'available_at' => $originalAvailableAt,
                     'delivered_at' => $nowStr,
                     'last_http_status' => $httpStatus,
                     'last_error' => null,
@@ -663,6 +690,7 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
                 $db->table($deliveriesTable)->where('id', $delivery->id->value)->update([
                     'status' => WebhookDeliveryStatus::Failed->value,
                     'attempts' => $attempt,
+                    'available_at' => $originalAvailableAt,
                     'last_http_status' => $httpStatus,
                     'last_error' => $errorText,
                     'updated_at' => $nowStr,
@@ -684,6 +712,18 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
 
             return ['status' => WebhookDeliveryStatus::Pending, 'auto_disabled' => false];
         });
+    }
+
+    private function eventFromOutbox(object $row): IntegrationEvent
+    {
+        return new IntegrationEvent(
+            eventId: Rows::string($row, 'event_id'),
+            type: Rows::string($row, 'type'),
+            version: Rows::int($row, 'version'),
+            aggregateRef: Rows::string($row, 'aggregate_ref'),
+            payload: WebhookRows::mixedMap(Rows::json($row, 'payload')),
+            occurredAt: Rows::date($row, 'occurred_at'),
+        );
     }
 
     private function lockSubscriptionRow(WebhookSubscriptionId $id): object

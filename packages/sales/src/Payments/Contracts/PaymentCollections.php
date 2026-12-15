@@ -30,6 +30,7 @@ use Commerz\Sales\Payments\Exceptions\InvalidPaymentSessionState;
 use Commerz\Sales\Payments\Exceptions\OrderNotPayable;
 use Commerz\Sales\Payments\Exceptions\PaymentCollectionNotFound;
 use Commerz\Sales\Payments\Exceptions\PaymentExceedsBalance;
+use Commerz\Sales\Payments\Exceptions\PaymentInProgress;
 use Commerz\Sales\Payments\Exceptions\PaymentOutcomeUnknown;
 use Commerz\Sales\Payments\Exceptions\PaymentSessionNotFound;
 use Packman\Attributes\Api;
@@ -133,6 +134,7 @@ interface PaymentCollections
      * @throws PaymentDeclined
      * @throws PaymentOutcomeUnknown
      * @throws InvalidGatewayResult
+     * @throws PaymentInProgress another incremental authorization holds the session lease
      */
     public function incrementalAuthorize(IncrementalAuthorizeSession $command): PaymentCollectionView;
 

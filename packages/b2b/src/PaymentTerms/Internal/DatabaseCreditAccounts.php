@@ -67,12 +67,12 @@ final readonly class DatabaseCreditAccounts implements CreditAccounts
             if ($existing !== null) {
                 $usedMinor = Rows::int($existing, 'used_credit_minor');
                 $reservedMinor = Rows::int($existing, 'reserved_credit_minor');
-                $exposureMinor = $usedMinor + $reservedMinor;
+                $exposure = Money::ofMinor($usedMinor, $currency)->plus(Money::ofMinor($reservedMinor, $currency));
 
-                if ($command->creditLimit->amountMinor < $exposureMinor) {
+                if ($command->creditLimit->compare($exposure) < 0) {
                     throw new CreditLimitExceeded(
                         businessUnitId: $unit->id,
-                        requested: Money::ofMinor($exposureMinor, $currency),
+                        requested: $exposure,
                         available: Money::zero($currency),
                         creditLimit: $command->creditLimit,
                     );
@@ -196,7 +196,7 @@ final readonly class DatabaseCreditAccounts implements CreditAccounts
                 ->where('status', CreditAccountStatus::Active->value)
                 ->whereRaw('used_credit_minor + reserved_credit_minor + ? <= credit_limit_minor', [$command->amount->amountMinor])
                 ->update([
-                    'reserved_credit_minor' => $account->reservedCredit->amountMinor + $command->amount->amountMinor,
+                    'reserved_credit_minor' => $account->reservedCredit->plus($command->amount)->amountMinor,
                     'version' => $account->version + 1,
                     'updated_at' => $now,
                 ]);
@@ -278,8 +278,8 @@ final readonly class DatabaseCreditAccounts implements CreditAccounts
                 ->table($accountsTable)
                 ->where('id', $account->id->value)
                 ->update([
-                    'reserved_credit_minor' => $account->reservedCredit->amountMinor - $hold->amount->amountMinor,
-                    'used_credit_minor' => $account->usedCredit->amountMinor + $hold->amount->amountMinor,
+                    'reserved_credit_minor' => $account->reservedCredit->minus($hold->amount)->amountMinor,
+                    'used_credit_minor' => $account->usedCredit->plus($hold->amount)->amountMinor,
                     'version' => $account->version + 1,
                     'updated_at' => $now,
                 ]);
@@ -339,7 +339,7 @@ final readonly class DatabaseCreditAccounts implements CreditAccounts
                 ->table($accountsTable)
                 ->where('id', $account->id->value)
                 ->update([
-                    'reserved_credit_minor' => $account->reservedCredit->amountMinor - $hold->amount->amountMinor,
+                    'reserved_credit_minor' => $account->reservedCredit->minus($hold->amount)->amountMinor,
                     'version' => $account->version + 1,
                     'updated_at' => $now,
                 ]);

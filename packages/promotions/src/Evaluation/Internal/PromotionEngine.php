@@ -34,8 +34,9 @@ use Packman\Attributes\Internal;
  * applied on top of what the earlier ones left, whole or not at all (PRM-05): its effects work on a scratch state that
  * is dropped on any refusal. An exclusive promotion applies only as the first of its stage and stops the rest, as does
  * one with `stopFurther` once applied. Every candidate gets a verdict in the session; only a promotion switched on by
- * a code leaves a `Rejection` in the quote. Limits and campaign budgets are read from the session snapshot as a hint;
- * they hold atomically when the order is placed.
+ * a code leaves a `Rejection` in the quote. Limits are read from the session snapshot as a hint. Campaign caps are that
+ * snapshot minus the spend and uses already taken by promotions applied earlier in this quote, including earlier
+ * stages that share the session. They hold atomically when the order is placed.
  */
 #[Internal]
 final readonly class PromotionEngine
@@ -64,7 +65,7 @@ final readonly class PromotionEngine
                 $stoppedBy !== null => [VerdictKind::Skipped, 'stopped_by_promotion', "Promotion '{$stoppedBy}' stops the promotions after it."],
                 $candidate->unsupported() !== null => [VerdictKind::Rejected, 'unsupported_rule', 'The promotion cannot be applied at the moment.'],
                 $candidate->stacking === Stacking::Exclusive && $applied => [VerdictKind::Skipped, 'not_combinable', 'The promotion does not combine with the promotions applied before it.'],
-                default => $this->refusal($stage, $candidate, $state),
+                default => $this->refusal($session, $stage, $candidate, $state),
             };
 
             if ($refusal !== null) {
@@ -82,11 +83,12 @@ final readonly class PromotionEngine
             }
 
             [$next, $total, $hasGifts] = $this->effects($stage, $candidate, $state, $lines);
+            $campaignBudget = $this->quoteCampaignBudget($session, $candidate);
 
             $refused = match (true) {
                 ! $total->isPositive() && ! $hasGifts => ['no_discount', 'The promotion gives no discount on this quote.'],
                 $candidate->budget instanceof Money && $candidate->spent instanceof Money && $total->compare($candidate->budget->minus($candidate->spent)) > 0 => ['budget_exhausted', 'The budget of the promotion is spent.'],
-                $candidate->campaignBudget instanceof CampaignBudget && ! $candidate->campaignBudget->canAfford($total->amountMinor, 1) => ['campaign_budget_exhausted', 'The budget of the campaign is spent.'],
+                $campaignBudget instanceof CampaignBudget && ! $campaignBudget->canAfford($total->amountMinor, 1) => self::unaffordableCampaign($campaignBudget),
                 default => null,
             };
 
@@ -100,6 +102,10 @@ final readonly class PromotionEngine
             $applied = true;
             $session->record($this->verdict($stage, $candidate, VerdictKind::Applied, null, $total));
 
+            if ($candidate->campaignId !== null) {
+                $session->takeCampaign($candidate->campaignId, $total->amountMinor);
+            }
+
             if ($candidate->stacking === Stacking::Exclusive || $candidate->stopFurther) {
                 $stoppedBy = $candidate->summary->code;
             }
@@ -109,10 +115,10 @@ final readonly class PromotionEngine
     }
 
     /** @return array{VerdictKind, string, string}|null the first limit, campaign, or delivery check the candidate fails */
-    private function refusal(PromotionStage $stage, CandidatePromotion $candidate, QuoteState $state): ?array
+    private function refusal(PromotionSession $session, PromotionStage $stage, CandidatePromotion $candidate, QuoteState $state): ?array
     {
         $customer = $state->context()->customer;
-        $campaignBudget = $candidate->campaignBudget;
+        $campaignBudget = $this->quoteCampaignBudget($session, $candidate);
 
         return match (true) {
             $candidate->campaignId !== null && ! $candidate->campaignActive => [VerdictKind::Rejected, 'campaign_not_active', 'The campaign of the promotion is not active.'],
@@ -124,6 +130,25 @@ final readonly class PromotionEngine
             $candidate->perCustomerLimit !== null && $candidate->customerUsed >= $candidate->perCustomerLimit => [VerdictKind::Rejected, 'per_customer_limit_reached', 'The customer has used the promotion as often as allowed.'],
             default => null,
         };
+    }
+
+    private function quoteCampaignBudget(PromotionSession $session, CandidatePromotion $candidate): ?CampaignBudget
+    {
+        if ($candidate->campaignId === null || ! $candidate->campaignBudget instanceof CampaignBudget) {
+            return $candidate->campaignBudget;
+        }
+
+        return $session->campaignBudgetFor($candidate->campaignId, $candidate->campaignBudget);
+    }
+
+    /** @return array{string, string} usage cap first, then spend, matching {@see self::refusal()} */
+    private static function unaffordableCampaign(CampaignBudget $budget): array
+    {
+        if ($budget->usageCap !== null && $budget->used >= $budget->usageCap) {
+            return ['campaign_usage_cap_reached', 'The campaign usage cap has been reached.'];
+        }
+
+        return ['campaign_budget_exhausted', 'The budget of the campaign is spent.'];
     }
 
     /**

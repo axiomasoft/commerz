@@ -43,15 +43,18 @@ final readonly class PaymentCollectionView
     /** Remaining target amount not yet covered by captured funds or active open authorizations. */
     public function remainingToAuthorize(): Money
     {
-        $coveredMinor = $this->captured->amountMinor + $this->authorized->amountMinor;
+        $covered = $this->captured->plus($this->authorized);
+        $remainder = $this->amount->minus($covered);
 
-        return Money::ofMinor(max(0, $this->amount->amountMinor - $coveredMinor), $this->amount->currency);
+        return $remainder->isNegative() ? Money::zero($this->amount->currency) : $remainder;
     }
 
     /** Remaining target amount not yet captured. */
     public function remainingToCapture(): Money
     {
-        return Money::ofMinor(max(0, $this->amount->amountMinor - $this->captured->amountMinor), $this->amount->currency);
+        $remainder = $this->amount->minus($this->captured);
+
+        return $remainder->isNegative() ? Money::zero($this->amount->currency) : $remainder;
     }
 
     public function session(PaymentSessionId $id): ?PaymentSessionView

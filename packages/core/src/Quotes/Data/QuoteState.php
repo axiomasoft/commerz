@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Commerz\Quotes\Data;
 
+use Brick\Math\BigInteger;
 use Commerz\Context\CommerceContext;
 use Commerz\Errors\InvalidCommand;
 use Commerz\Money\Currency;
@@ -40,7 +41,118 @@ final readonly class QuoteState
         public ?QuoteTotals $totals,
         public array $giftOffers = [],
         public array $nearMissHints = [],
-    ) {}
+    ) {
+        /** @var array<string, int> $positions */
+        $positions = [];
+
+        foreach ($lines as $index => $line) {
+            $key = self::lineKey($line->lineId);
+
+            // First match wins, matching the previous array_find scan.
+            if (! array_key_exists($key, $positions)) {
+                $positions[$key] = $index;
+            }
+        }
+
+        /** @var array<string, int> $lineSums */
+        $lineSums = [];
+        /** @var array<string, true> $lineOverflow */
+        $lineOverflow = [];
+        $deliverySum = 0;
+        $deliveryOverflow = false;
+
+        foreach ($adjustments as $adjustment) {
+            if ($adjustment->target === AdjustmentTarget::Line && $adjustment->lineId !== null) {
+                $key = self::lineKey($adjustment->lineId);
+
+                if (isset($lineOverflow[$key])) {
+                    continue;
+                }
+
+                $sum = self::fitMinor($lineSums[$key] ?? 0, $adjustment->amount->amountMinor);
+
+                if ($sum === null) {
+                    unset($lineSums[$key]);
+                    $lineOverflow[$key] = true;
+                } else {
+                    $lineSums[$key] = $sum;
+                }
+            } elseif ($adjustment->target === AdjustmentTarget::Delivery && ! $deliveryOverflow) {
+                $sum = self::fitMinor($deliverySum, $adjustment->amount->amountMinor);
+
+                if ($sum === null) {
+                    $deliveryOverflow = true;
+                } else {
+                    $deliverySum = $sum;
+                }
+            }
+        }
+
+        $itemsNet = 0;
+        $itemsNetKnown = $lineOverflow === [];
+
+        if ($itemsNetKnown) {
+            foreach ($lines as $line) {
+                $net = self::fitMinor($line->subtotal()->amountMinor, $lineSums[self::lineKey($line->lineId)] ?? 0);
+                $next = $net === null ? null : self::fitMinor($itemsNet, $net);
+
+                if ($next === null) {
+                    $itemsNetKnown = false;
+                    break;
+                }
+
+                $itemsNet = $next;
+            }
+        }
+
+        $this->linePositions = $positions;
+        $this->lineAdjustmentSums = $lineSums;
+        $this->lineAdjustmentOverflow = $lineOverflow;
+        $this->deliveryAdjustmentMinor = $deliverySum;
+        $this->deliveryAdjustmentOverflow = $deliveryOverflow;
+        $this->itemsNetMinor = $itemsNetKnown ? $itemsNet : null;
+    }
+
+    /**
+     * Line ids such as "1" are prefixed so PHP does not cast them to int keys.
+     *
+     * @var array<string, int>
+     */
+    private array $linePositions;
+
+    /**
+     * Sum of line-adjustment minor units when that sum fits in int64.
+     *
+     * @var array<string, int>
+     */
+    private array $lineAdjustmentSums;
+
+    /** @var array<string, true> lines whose adjustment minor sum does not fit in int64 */
+    private array $lineAdjustmentOverflow;
+
+    private int $deliveryAdjustmentMinor;
+
+    private bool $deliveryAdjustmentOverflow;
+
+    /** @var int|null items net when every line net fits in int64; null defers overflow to the read */
+    private ?int $itemsNetMinor;
+
+    private static function lineKey(string $lineId): string
+    {
+        return "\0".$lineId;
+    }
+
+    /** Sum of two minor units, or null when the result does not fit int64. */
+    private static function fitMinor(int $left, int $right): ?int
+    {
+        $sum = BigInteger::of($left)->plus($right);
+
+        if ($sum->isLessThan(PHP_INT_MIN) || $sum->isGreaterThan(PHP_INT_MAX)) {
+            return null;
+        }
+
+        return $sum->toInt();
+    }
 
     public static function start(QuoteInput $input): self
     {
@@ -73,27 +185,41 @@ final readonly class QuoteState
 
     public function line(string $lineId): ?QuoteLine
     {
-        return array_find($this->lines, static fn (QuoteLine $line): bool => $line->lineId === $lineId);
+        $index = $this->linePositions[self::lineKey($lineId)] ?? null;
+
+        return $index === null ? null : $this->lines[$index];
     }
 
     /** The line's subtotal after its own line adjustments: the base for later line discounts and allocation. */
     public function lineNet(string $lineId): Money
     {
         $line = $this->line($lineId) ?? throw new InvalidCommand('lineId', "'{$lineId}' is not a priced line", 'quotes.unknown_line');
-        $net = $line->subtotal();
+        $key = self::lineKey($lineId);
 
-        foreach ($this->adjustments as $adjustment) {
-            if ($adjustment->target === AdjustmentTarget::Line && $adjustment->lineId === $lineId) {
-                $net = $net->plus($adjustment->amount);
+        if (isset($this->lineAdjustmentOverflow[$key])) {
+            $net = $line->subtotal();
+
+            foreach ($this->adjustments as $adjustment) {
+                if ($adjustment->target === AdjustmentTarget::Line && $adjustment->lineId === $lineId) {
+                    $net = $net->plus($adjustment->amount);
+                }
             }
+
+            return $net;
         }
 
-        return $net;
+        $extra = $this->lineAdjustmentSums[$key] ?? 0;
+
+        return $extra === 0 ? $line->subtotal() : $line->subtotal()->plus(Money::ofMinor($extra, $line->unitPrice->currency));
     }
 
     /** Sum of all line nets, before order-level adjustments. */
     public function itemsNet(): Money
     {
+        if ($this->itemsNetMinor !== null) {
+            return Money::ofMinor($this->itemsNetMinor, $this->currency());
+        }
+
         $total = Money::zero($this->currency());
 
         foreach ($this->lines as $line) {
@@ -157,13 +283,19 @@ final readonly class QuoteState
 
         $net = $this->delivery->price;
 
-        foreach ($this->adjustments as $adjustment) {
-            if ($adjustment->target === AdjustmentTarget::Delivery) {
-                $net = $net->plus($adjustment->amount);
+        if ($this->deliveryAdjustmentOverflow) {
+            foreach ($this->adjustments as $adjustment) {
+                if ($adjustment->target === AdjustmentTarget::Delivery) {
+                    $net = $net->plus($adjustment->amount);
+                }
             }
+
+            return $net;
         }
 
-        return $net;
+        return $this->deliveryAdjustmentMinor === 0
+            ? $net
+            : $net->plus(Money::ofMinor($this->deliveryAdjustmentMinor, $net->currency));
     }
 
     /** Adds the line, or replaces the line with the same id. The id must come from the input. */
@@ -175,7 +307,7 @@ final readonly class QuoteState
 
         $this->assertCurrency($line->unitPrice, 'unitPrice');
         $lines = $this->lines;
-        $index = array_find_key($lines, static fn (QuoteLine $existing): bool => $existing->lineId === $line->lineId);
+        $index = $this->linePositions[self::lineKey($line->lineId)] ?? null;
 
         if ($index === null) {
             $lines[] = $line;
@@ -183,7 +315,7 @@ final readonly class QuoteState
             $lines[$index] = $line;
         }
 
-        return $this->changed(lines: $lines);
+        return $this->changed(lines: array_values($lines));
     }
 
     public function withAdjustment(Adjustment $adjustment): self
@@ -234,7 +366,7 @@ final readonly class QuoteState
 
         $this->assertCurrency($line->unitPrice, 'unitPrice');
         $lines = $this->lines;
-        $index = array_find_key($lines, static fn (QuoteLine $existing): bool => $existing->lineId === $line->lineId);
+        $index = $this->linePositions[self::lineKey($line->lineId)] ?? null;
 
         if ($index === null) {
             $lines[] = $line;
@@ -242,7 +374,7 @@ final readonly class QuoteState
             $lines[$index] = $line;
         }
 
-        return $this->changed(lines: $lines);
+        return $this->changed(lines: array_values($lines));
     }
 
     /** Records a selectable gift offer without changing amounts. */

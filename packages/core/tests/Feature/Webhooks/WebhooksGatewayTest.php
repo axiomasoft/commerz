@@ -13,6 +13,7 @@ use Commerz\Outbox\Events\IntegrationEventDelivered;
 use Commerz\Schema\TableNames;
 use Commerz\Testkit\Fakes\FrozenClock;
 use Commerz\Time\Contracts\Clock;
+use Commerz\Time\PgTimestamp;
 use Commerz\Webhooks\Contracts\InboundWebhookGateway;
 use Commerz\Webhooks\Contracts\InboundWebhookHandler;
 use Commerz\Webhooks\Contracts\WebhookSubscriptions;
@@ -24,6 +25,7 @@ use Commerz\Webhooks\Data\ListWebhookDeliveries;
 use Commerz\Webhooks\Data\OutboundWebhookRequest;
 use Commerz\Webhooks\Data\ReceiveInboundWebhook;
 use Commerz\Webhooks\Data\ReplayWebhookDelivery;
+use Commerz\Webhooks\Data\WebhookDispatchReport;
 use Commerz\Webhooks\Data\WebhookSignature;
 use Commerz\Webhooks\Data\WebhookTransportResponse;
 use Commerz\Webhooks\Enums\InboundSignatureMode;
@@ -52,9 +54,23 @@ final class RecordingWebhookTransport implements WebhookTransport
 
     public int $defaultStatus = 200;
 
+    /**
+     * Runs once after the request is recorded, before the response, so a second dispatch can overlap the POST.
+     *
+     * @var (Closure(): void)|null
+     */
+    public ?Closure $duringSend = null;
+
     public function send(OutboundWebhookRequest $request): WebhookTransportResponse
     {
         $this->requests[] = $request;
+
+        $duringSend = $this->duringSend;
+        $this->duringSend = null;
+
+        if ($duringSend !== null) {
+            $duringSend();
+        }
 
         if ($this->queue !== []) {
             $next = array_shift($this->queue);
@@ -556,4 +572,97 @@ it('verifies HMAC-SHA256 inbound webhooks and deduplicates by external_event_id'
     // Unknown source fails closed with InvalidCommand.
     expect(fn () => $gateway->receive(new ReceiveInboundWebhook('unknown-src', 'e1', 'x.y', '{}', $wmsSig)))
         ->toThrow(InvalidCommand::class, 'not registered');
+});
+
+it('leases a claimed delivery so an overlapping dispatch does not send a second request', function (): void {
+    $subscriptions = app(WebhookSubscriptions::class);
+    $transport = app(WebhookTransport::class);
+    assert($transport instanceof RecordingWebhookTransport);
+    $clock = app(Clock::class);
+    assert($clock instanceof FrozenClock);
+
+    $subscriptions->create(new CreateWebhookSubscription(
+        code: 'lease-hook',
+        targetUrl: 'https://erp.example.test/hooks',
+        signingSecret: 'whsec_lease_secret',
+        eventTypes: ['sales.order_placed'],
+    ));
+
+    $event = IntegrationEvent::of('sales.order_placed', 'order:lease-1', ['n' => 1], occurredAt: $clock->now());
+    app(Transactions::class)->run(fn () => app(Outbox::class)->record($event));
+    expect($subscriptions->enqueueFromOutbox())->toBe(1);
+
+    $snapshot = null;
+    $overlap = null;
+    $transport->duringSend = function () use ($subscriptions, &$snapshot, &$overlap): void {
+        $snapshot = DB::connection('webhooks_sqlite')->table('cmz_webhook_deliveries')->first();
+        $overlap = $subscriptions->dispatchPending();
+    };
+
+    $first = $subscriptions->dispatchPending();
+
+    assert($snapshot instanceof stdClass);
+    assert($overlap instanceof WebhookDispatchReport);
+    $availableAt = $snapshot->available_at;
+    assert(is_string($availableAt));
+
+    $delivery = $subscriptions->listDeliveries()->items[0];
+
+    expect($overlap->attempted)->toBe(0)
+        ->and($snapshot->status)->toBe(WebhookDeliveryStatus::Pending->value)
+        ->and($snapshot->attempts)->toBe(1)
+        ->and($availableAt > PgTimestamp::format($clock->now()))->toBeTrue()
+        ->and($first->attempted)->toBe(1)
+        ->and($first->delivered)->toBe(1)
+        ->and($transport->requests)->toHaveCount(1)
+        ->and($delivery->status)->toBe(WebhookDeliveryStatus::Delivered)
+        ->and($delivery->attempts)->toBe(1)
+        ->and($delivery->availableAt->format('c'))->toBe($clock->now()->format('c'));
+});
+
+it('enqueues a matching outbox row that sits past the first scanned page', function (): void {
+    $subscriptions = app(WebhookSubscriptions::class);
+    $clock = app(Clock::class);
+    assert($clock instanceof FrozenClock);
+
+    $limit = 4;
+
+    $subscriptions->create(new CreateWebhookSubscription(
+        code: 'newest-only',
+        targetUrl: 'https://erp.example.test/hooks',
+        signingSecret: 'whsec_newest_secret',
+        eventTypes: ['billing.invoice_issued'],
+    ));
+
+    $newest = IntegrationEvent::of(
+        'billing.invoice_issued',
+        'invoice:newest',
+        ['n' => $limit + 1],
+        occurredAt: $clock->now(),
+    );
+
+    app(Transactions::class)->run(function () use ($clock, $limit, $newest): void {
+        $outbox = app(Outbox::class);
+
+        for ($i = 1; $i <= $limit; $i++) {
+            $outbox->record(IntegrationEvent::of(
+                'sales.order_placed',
+                "order:page-{$i}",
+                ['n' => $i],
+                occurredAt: $clock->now(),
+            ));
+        }
+
+        $outbox->record($newest);
+    });
+
+    expect($subscriptions->enqueueFromOutbox($limit))->toBe(1)
+        ->and($subscriptions->enqueueFromOutbox($limit))->toBe(0);
+
+    $deliveries = $subscriptions->listDeliveries()->items;
+
+    expect($deliveries)->toHaveCount(1)
+        ->and($deliveries[0]->eventId)->toBe($newest->eventId)
+        ->and($deliveries[0]->eventType)->toBe('billing.invoice_issued')
+        ->and($deliveries[0]->status)->toBe(WebhookDeliveryStatus::Pending);
 });

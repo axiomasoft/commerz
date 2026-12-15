@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Commerz\Sales\Tests\Fixtures;
 
+use Closure;
+use Commerz\Money\Money;
 use Commerz\Sales\Gateways\Contracts\AcquiringPaymentGateway;
 use Commerz\Sales\Gateways\Data\GatewayAuthorizeRequest;
 use Commerz\Sales\Gateways\Data\GatewayCaptureRequest;
@@ -24,6 +26,10 @@ use RuntimeException;
 /**
  * In-memory acquiring gateway fixture for unit and feature tests covering authorize/capture/void, multicapture
  * (`isFinalCapture`), incremental authorization, overcapture, and Level 3 line items.
+ *
+ * Scenario `*_fail` is `decline` or `timeout`. Optional `initiate_captured_minor`, `authorize_authorized_minor`,
+ * `capture_captured_minor`, and `incremental_authorized_minor` replace the reported amount. `duringCapture` and
+ * `duringIncremental` run after the call is logged and before the answer.
  */
 final class AcquiringRecordingGateway implements AcquiringPaymentGateway
 {
@@ -36,6 +42,12 @@ final class AcquiringRecordingGateway implements AcquiringPaymentGateway
 
     /** @var list<array{op: string, reference: string, amount?: int, is_final?: bool, line_items?: int}> */
     private static array $calls = [];
+
+    /** @var (Closure(GatewayCaptureRequest): void)|null */
+    private static ?Closure $duringCapture = null;
+
+    /** @var (Closure(GatewayIncrementalAuthRequest): void)|null */
+    private static ?Closure $duringIncremental = null;
 
     /** @param  array<string, scalar|null>  $scenario */
     public static function configure(
@@ -51,6 +63,20 @@ final class AcquiringRecordingGateway implements AcquiringPaymentGateway
         );
         self::$scenario = $scenario;
         self::$calls = [];
+        self::$duringCapture = null;
+        self::$duringIncremental = null;
+    }
+
+    /** @param  (Closure(GatewayCaptureRequest): void)|null  $callback */
+    public static function duringCapture(?Closure $callback): void
+    {
+        self::$duringCapture = $callback;
+    }
+
+    /** @param  (Closure(GatewayIncrementalAuthRequest): void)|null  $callback */
+    public static function duringIncremental(?Closure $callback): void
+    {
+        self::$duringIncremental = $callback;
     }
 
     public static function reset(): void
@@ -94,7 +120,7 @@ final class AcquiringRecordingGateway implements AcquiringPaymentGateway
                 status: GatewayPaymentStatus::Captured,
                 externalId: 'ext-'.$request->reference,
                 authorized: $request->amount,
-                captured: $request->amount,
+                captured: self::reported($request->amount, self::$scenario['initiate_captured_minor'] ?? null),
                 meta: ['gateway' => self::KEY],
             ),
         };
@@ -134,7 +160,7 @@ final class AcquiringRecordingGateway implements AcquiringPaymentGateway
             default => new GatewayPaymentResult(
                 status: GatewayPaymentStatus::Authorized,
                 externalId: 'auth-'.$request->reference,
-                authorized: $request->amount,
+                authorized: self::reported($request->amount, self::$scenario['authorize_authorized_minor'] ?? null),
                 meta: ['gateway' => self::KEY],
             ),
         };
@@ -151,12 +177,16 @@ final class AcquiringRecordingGateway implements AcquiringPaymentGateway
             'line_items' => count($request->lineItems),
         ];
 
+        if (self::$duringCapture instanceof Closure) {
+            (self::$duringCapture)($request);
+        }
+
         return match (self::$scenario['capture_fail'] ?? null) {
             'decline' => throw new PaymentDeclined(self::KEY, 'capture_declined'),
             'timeout' => throw new RuntimeException('Capture timed out.'),
             default => new GatewayCaptureResult(
                 status: GatewayPaymentStatus::Captured,
-                captured: $request->amount,
+                captured: self::reported($request->amount, self::$scenario['capture_captured_minor'] ?? null),
                 isFinalCapture: $request->isFinalCapture,
                 externalId: 'cap-'.$request->reference,
                 meta: ['gateway' => self::KEY],
@@ -189,15 +219,24 @@ final class AcquiringRecordingGateway implements AcquiringPaymentGateway
             'amount' => $request->additionalAmount->amountMinor,
         ];
 
+        if (self::$duringIncremental instanceof Closure) {
+            (self::$duringIncremental)($request);
+        }
+
         return match (self::$scenario['incremental_fail'] ?? null) {
             'decline' => throw new PaymentDeclined(self::KEY, 'incremental_declined'),
             'timeout' => throw new RuntimeException('Incremental auth timed out.'),
             default => new GatewayPaymentResult(
                 status: GatewayPaymentStatus::Authorized,
                 externalId: $request->paymentExternalId,
-                authorized: $request->newAuthorizedTotal,
+                authorized: self::reported($request->newAuthorizedTotal, self::$scenario['incremental_authorized_minor'] ?? null),
                 meta: ['incremented' => true],
             ),
         };
+    }
+
+    private static function reported(Money $amount, mixed $minor): Money
+    {
+        return is_int($minor) ? Money::ofMinor($minor, $amount->currency) : $amount;
     }
 }
