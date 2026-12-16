@@ -136,7 +136,14 @@ final readonly class CartRows
             $cart->locale,
             $cart->customer,
             $cart->groups,
-            array_map(static fn (CartLineRow $line): CartLineView => new CartLineView($line->id, $line->sellable, $line->quantity, $line->sellerRef), $cart->lines),
+            array_map(static fn (CartLineRow $line): CartLineView => new CartLineView(
+                $line->id,
+                $line->sellable,
+                $line->quantity,
+                $line->sellerRef,
+                $line->qtyUnit,
+                $line->qtyScale,
+            ), $cart->lines),
             $cart->codes,
             $cart->shippingAddress,
             $cart->billingAddress,
@@ -175,6 +182,8 @@ final readonly class CartRows
                 Rows::int($line, 'quantity'),
                 Rows::int($line, 'position'),
                 $seller === null ? null : SellerRef::fromString($seller),
+                Rows::string($line, 'qty_unit'),
+                Rows::int($line, 'qty_scale'),
             );
         }
 

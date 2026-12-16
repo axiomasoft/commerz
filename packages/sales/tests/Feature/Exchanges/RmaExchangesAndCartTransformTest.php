@@ -374,6 +374,8 @@ beforeEach(function (): void {
             sellable_ref text not null,
             seller_ref text,
             quantity integer not null,
+            qty_unit text not null default 'each',
+            qty_scale integer not null default 0,
             position integer not null,
             created_at text not null,
             updated_at text not null,

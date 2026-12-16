@@ -16,5 +16,13 @@ final readonly class CartLineView
         public SellableRef $sellable,
         public int $quantity,
         public ?SellerRef $sellerRef = null,
+        public string $qtyUnit = 'each',
+        public int $qtyScale = 0,
     ) {}
+
+    /** Exact millionths of qtyUnit, encoded as a decimal string for transport. */
+    public function qtyMicro(): string
+    {
+        return (string) $this->quantity.str_repeat('0', 6 - $this->qtyScale);
+    }
 }

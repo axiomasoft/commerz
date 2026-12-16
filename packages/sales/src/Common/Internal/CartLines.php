@@ -80,11 +80,22 @@ final readonly class CartLines
      * @throws InvalidCommand sales.invalid_quantity
      * @throws TooManyCartLines
      */
-    public function add(CartRow $cart, SellableRef $sellable, int $quantity, ?SellerRef $sellerRef = null): void
-    {
+    public function add(
+        CartRow $cart,
+        SellableRef $sellable,
+        int $quantity,
+        ?SellerRef $sellerRef = null,
+        string $qtyUnit = 'each',
+        int $qtyScale = 0,
+    ): void {
         $existing = array_find($cart->lines, static fn (CartLineRow $line): bool => $line->sellable->equals($sellable));
-        $total = ($existing->quantity ?? 0) + $quantity;
-        $this->assertQuantity($total);
+        if ($existing !== null && ($existing->qtyUnit !== $qtyUnit || $existing->qtyScale !== $qtyScale)) {
+            throw new InvalidCommand('quantity', 'unit and scale must match the existing line', 'sales.invalid_quantity');
+        }
+
+        $current = $existing->quantity ?? 0;
+        $this->assertQuantity($quantity, $qtyScale, $current);
+        $total = $current + $quantity;
 
         $table = $this->db()->table($this->tables->table('cart_lines'));
 
@@ -111,6 +122,8 @@ final readonly class CartLines
             'sellable_ref' => (string) $sellable,
             'seller_ref' => $sellerRef === null ? null : (string) $sellerRef,
             'quantity' => $quantity,
+            'qty_unit' => $qtyUnit,
+            'qty_scale' => $qtyScale,
             'position' => $cart->lines === [] ? 1 : max(array_map(static fn (CartLineRow $line): int => $line->position, $cart->lines)) + 1,
             'created_at' => $now,
             'updated_at' => $now,
@@ -135,7 +148,7 @@ final readonly class CartLines
             return true;
         }
 
-        $this->assertQuantity($quantity);
+        $this->assertQuantity($quantity, $line->qtyScale);
 
         if ($quantity === $line->quantity) {
             return false;
@@ -156,10 +169,11 @@ final readonly class CartLines
         $this->db()->table($this->tables->table('cart_lines'))->where('id', $lineId)->delete();
     }
 
-    private function assertQuantity(int $quantity): void
+    private function assertQuantity(int $quantity, int $scale, int $current = 0): void
     {
-        if ($quantity < 1 || $quantity > $this->sales->maxLineQuantity) {
-            throw new InvalidCommand('quantity', "must be from 1 to {$this->sales->maxLineQuantity}", 'sales.invalid_quantity');
+        $limit = $this->sales->maxLineQuantity * (10 ** $scale);
+        if ($quantity < 1 || $quantity > $limit - $current) {
+            throw new InvalidCommand('quantity', "line total must be from 1 to {$limit} at scale {$scale}", 'sales.invalid_quantity');
         }
     }
 

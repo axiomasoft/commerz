@@ -18,5 +18,7 @@ final readonly class CartLineRow
         public int $quantity,
         public int $position,
         public ?SellerRef $sellerRef = null,
+        public string $qtyUnit = 'each',
+        public int $qtyScale = 0,
     ) {}
 }

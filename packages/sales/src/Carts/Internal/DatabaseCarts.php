@@ -98,7 +98,7 @@ final readonly class DatabaseCarts implements Carts
         $snapshot = $this->lines->assertPurchasable($cart, $command->sellable);
 
         return $this->mutate($command->cart, function (CartRow $cart) use ($command, $snapshot): array {
-            $this->lines->add($cart, $command->sellable, $command->quantity, $snapshot->sellerRef);
+            $this->lines->add($cart, $command->sellable, $command->quantity, $snapshot->sellerRef, $command->qtyUnit, $command->qtyScale);
 
             return [];
         });

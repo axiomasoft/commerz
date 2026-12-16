@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Commerz\Sales\Common\Internal;
 
+use Commerz\Errors\InvalidCommand;
 use Commerz\Identity\SellableRef;
 use Commerz\Money\Money;
 use Commerz\Ports\Delivery\Data\Parcel;
@@ -38,6 +39,12 @@ final readonly class CartQuoter
      */
     public function quoteCart(CartRow $cart, DateTimeImmutable $at, bool $withDelivery = true): QuotedCart
     {
+        foreach ($cart->lines as $line) {
+            if ($line->qtyScale !== 0 || $line->qtyUnit !== 'each') {
+                throw new InvalidCommand('quantity', 'local quotes require whole items', 'sales.invalid_quantity');
+            }
+        }
+
         $context = $cart->context($at);
         $snapshots = $this->sellables->resolveMany(
             array_map(static fn (CartLineRow $line): SellableRef => $line->sellable, $cart->lines),
