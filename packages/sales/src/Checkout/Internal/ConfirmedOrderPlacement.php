@@ -111,7 +111,6 @@ final readonly class ConfirmedOrderPlacement implements ConfirmedCheckout
                 $selectedPickup,
                 $query->testMode,
                 $query->aliases,
-                $query->sellerRef,
                 $query->saleTermsVersion,
                 $query->rulesVersion,
             );
@@ -273,7 +272,6 @@ final readonly class ConfirmedOrderPlacement implements ConfirmedCheckout
             $selectedPickup,
             $input->testMode,
             $input->aliases,
-            $input->sellerRef,
             $input->saleTermsVersion,
             $input->rulesVersion,
         );

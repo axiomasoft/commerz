@@ -2,10 +2,14 @@
 
 declare(strict_types=1);
 
+use Commerz\Catalog\Facades\Catalog;
+use Commerz\Catalog\Listings\Data\UnpublishProduct;
+use Commerz\Catalog\Listings\Enums\ListingStatus;
 use Commerz\Context\CommerceContext;
 use Commerz\EndToEnd\Support\CommittedDatabase;
 use Commerz\EndToEnd\Support\ShopWorld;
 use Commerz\Errors\IdempotencyConflict;
+use Commerz\Facades\Commerz;
 use Commerz\Identity\IdempotencyKey;
 use Commerz\Measures\LocalizedText;
 use Commerz\Money\Currency;
@@ -57,6 +61,9 @@ use Commerz\Shipping\PickupPoints\Enums\PickupPointStatus;
 use Commerz\Shipping\Rates\Data\RateSpec;
 use Commerz\Shipping\Zones\Data\CreateZone;
 use Commerz\Shipping\Zones\Data\ZoneMember;
+use Commerz\Stores\Data\ArchiveStore;
+use Commerz\Stores\Enums\ChannelStatus;
+use Commerz\Stores\Enums\StoreStatus;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Assert;
@@ -483,7 +490,7 @@ PHP;
     ];
 }
 
-it('enforces WriterFence across two PG connections for pickup point disable, price mutation, and confirm', function (): void {
+it('enforces WriterFence across two PG connections for pickup point disable, price mutation, listing unpublish, store archive, and confirm', function (): void {
     $world = ShopWorld::build();
     cpSetupPickup($world);
 
@@ -519,7 +526,20 @@ it('enforces WriterFence across two PG connections for pickup point disable, pri
         ->and($priceFence['actionFinishedAtUs'])->toBeGreaterThanOrEqual($priceFence['committedAtUs'])
         ->and(is_int($updatedPriceRaw) || is_string($updatedPriceRaw) ? (int) $updatedPriceRaw : -1)->toBe(150_000);
 
-    // 3) ReaderFence: Transaction A holds exclusive() and disables p1; Transaction B confirms offer, waits on shared(), then sees disabled point and rejects.
+    // 3) Transaction A holds SaleTermsGuard::shared(); Transaction B unpublishes listing and waits on exclusive() until A commits.
+    $mugProductId = Catalog::products()->findByHandle('mug')->id;
+    $listingFence = cpRunTwoConnectionFence(
+        holderMode: 'shared',
+        verifySql: "SELECT status FROM cmz_listings WHERE product_id = '{$mugProductId->value}' AND channel_id = '{$world->channel->value}'",
+        action: static fn () => Catalog::listings()->unpublish(new UnpublishProduct($mugProductId, $world->channel)),
+    );
+
+    expect($listingFence['sawWaiter'])->toBeTrue()
+        ->and($listingFence['observedBeforeCommit'])->toBe(ListingStatus::Published->value)
+        ->and($listingFence['actionFinishedAtUs'])->toBeGreaterThanOrEqual($listingFence['committedAtUs'])
+        ->and(Catalog::listings()->find($mugProductId, $world->channel)->status)->toBe(ListingStatus::Unpublished);
+
+    // 4) ReaderFence: Transaction A holds exclusive() and disables p1; Transaction B confirms offer, waits on shared(), then sees disabled point and rejects.
     $cart = Sales::carts()->create(new CreateCart(CommerceContext::for($world->channel, Currency::of('RUB'), 'ru')));
     $cart = Sales::conditionalCartChanges()->quantity(new ChangeQuantity($cart->id, $cart->version, $world->small, 1));
     $cart = Sales::conditionalCartChanges()->pickup(new ChangePickup(
@@ -564,6 +584,20 @@ it('enforces WriterFence across two PG connections for pickup point disable, pri
         ->and($receipt->rejectionCode)->toBe('pickup_unavailable')
         ->and(DB::table('cmz_orders')->count())->toBe(0)
         ->and(DB::table('cmz_stock_reservations')->count())->toBe(0);
+
+    // 5) Transaction A holds SaleTermsGuard::shared(); Transaction B archives store (and its active channels) and waits on exclusive() until A commits.
+    $storeId = Commerz::channels()->find($world->channel)->store;
+    $storeFence = cpRunTwoConnectionFence(
+        holderMode: 'shared',
+        verifySql: "SELECT status FROM cmz_stores WHERE id = '{$storeId->value}'",
+        action: static fn () => Commerz::stores()->archive(new ArchiveStore($storeId)),
+    );
+
+    expect($storeFence['sawWaiter'])->toBeTrue()
+        ->and($storeFence['observedBeforeCommit'])->toBe(StoreStatus::Active->value)
+        ->and($storeFence['actionFinishedAtUs'])->toBeGreaterThanOrEqual($storeFence['committedAtUs'])
+        ->and(Commerz::stores()->find($storeId)->status)->toBe(StoreStatus::Archived)
+        ->and(Commerz::channels()->find($world->channel)->status)->toBe(ChannelStatus::Archived);
 });
 
 it('rejects bare cart pickupPoint without validated delivery when require_delivery is false', function (): void {
@@ -696,12 +730,13 @@ it('uses the authoritative pickup point address for both delivery pricing and ta
         ->and(DB::table('cmz_orders')->count())->toBe(0);
 });
 
-it('keeps physical sellableRef only in private execution_refs and never leaks it into public OfferView terms', function (): void {
+it('keeps physical sellableRef and sellerRef only in private execution_refs and never leaks them into public OfferView terms', function (): void {
     $world = ShopWorld::build();
     cpSetupPickup($world);
 
     $pickupRecordId = Shipping::pickupPoints()->findView('local', 'p1')->id->value;
     $physicalRef = (string) $world->small;
+    $sellerRef = 'seller:internal-merchant-42';
 
     $cart = Sales::carts()->create(new CreateCart(CommerceContext::for($world->channel, Currency::of('RUB'), 'ru')));
     $cart = Sales::conditionalCartChanges()->quantity(new ChangeQuantity($cart->id, $cart->version, $world->small, 1));
@@ -711,12 +746,13 @@ it('keeps physical sellableRef only in private execution_refs and never leaks it
         new PickupChoice('pickup', DeliveryMode::LocalPickup, 'local', 'p1'),
     ));
 
-    // 1) With explicit public alias.
+    // 1) With explicit public alias and non-null internal sellerRef.
     $aliasedOffer = Sales::confirmedCheckout()->quote(new QuoteOffer(
         cart: $cart->id,
         expectedVersion: $cart->version,
         scopeRef: 'site:s1',
         subjectRef: 'guest:g1',
+        sellerRef: $sellerRef,
         aliases: [$physicalRef => 'public-tee-s'],
     ));
 
@@ -728,9 +764,13 @@ it('keeps physical sellableRef only in private execution_refs and never leaks it
 
     expect($aliasedLines[0]['alias'])->toBe('public-tee-s')
         ->and(array_key_exists('sellableRef', $aliasedLines[0]))->toBeFalse()
+        ->and(array_key_exists('seller', $aliasedOffer->terms))->toBeFalse()
+        ->and(array_key_exists('sellerRef', $aliasedOffer->terms))->toBeFalse()
         ->and(str_contains($aliasedTermsJson, $physicalRef))->toBeFalse()
+        ->and(str_contains($aliasedTermsJson, $sellerRef))->toBeFalse()
         ->and(str_contains($aliasedTermsJson, $pickupRecordId))->toBeFalse()
         ->and(str_contains($storedExecutionRefs, $physicalRef))->toBeTrue()
+        ->and(str_contains($storedExecutionRefs, $sellerRef))->toBeTrue()
         ->and(str_contains($storedExecutionRefs, $pickupRecordId))->toBeTrue();
 
     // 2) Without aliases: alias falls back to public SKU, never physical sellableRef.
@@ -747,9 +787,28 @@ it('keeps physical sellableRef only in private execution_refs and never leaks it
 
     expect($defaultLines[0]['alias'])->toBe('TEE-S')
         ->and(array_key_exists('sellableRef', $defaultLines[0]))->toBeFalse()
+        ->and(array_key_exists('seller', $defaultAliasOffer->terms))->toBeFalse()
         ->and(str_contains($defaultTermsJson, $physicalRef))->toBeFalse();
 
-    // 3) Confirmed AcceptedOffer also keeps public terms clean of physical sellableRef.
+    // 3) Confirming with a mismatched sellerRef is rejected via private execution_refs check.
+    $mismatchedSellerReceipt = Sales::confirmedCheckout()->confirm(new ConfirmOffer(
+        cart: $cart->id,
+        offerId: $aliasedOffer->offerId,
+        cartVersion: $cart->version,
+        termsHash: $aliasedOffer->termsHash,
+        expectedTotal: $aliasedOffer->total,
+        idempotencyKey: IdempotencyKey::of('cp-b4-wrong-seller'),
+        scopeRef: 'site:s1',
+        subjectRef: 'guest:g1',
+        sellerRef: 'seller:other-merchant-99',
+        aliases: [$physicalRef => 'public-tee-s'],
+    ));
+
+    expect($mismatchedSellerReceipt->isPlaced())->toBeFalse()
+        ->and($mismatchedSellerReceipt->rejectionCode)->toBe('quote_changed')
+        ->and(DB::table('cmz_orders')->count())->toBe(0);
+
+    // 4) Confirmed AcceptedOffer with matching sellerRef succeeds and keeps public terms clean of physical sellableRef and sellerRef.
     $receipt = Sales::confirmedCheckout()->confirm(new ConfirmOffer(
         cart: $cart->id,
         offerId: $aliasedOffer->offerId,
@@ -759,6 +818,7 @@ it('keeps physical sellableRef only in private execution_refs and never leaks it
         idempotencyKey: IdempotencyKey::of('cp-b4-confirm'),
         scopeRef: 'site:s1',
         subjectRef: 'guest:g1',
+        sellerRef: $sellerRef,
         aliases: [$physicalRef => 'public-tee-s'],
     ));
 
@@ -769,9 +829,14 @@ it('keeps physical sellableRef only in private execution_refs and never leaks it
     }
 
     $accepted = Sales::confirmedCheckout()->acceptedForOrder($orderId);
-    expect($accepted)->not->toBeNull();
-    $acceptedTermsJson = json_encode($accepted?->terms, JSON_THROW_ON_ERROR);
+    if ($accepted === null) {
+        Assert::fail('Expected accepted offer.');
+    }
+    $acceptedTermsJson = json_encode($accepted->terms, JSON_THROW_ON_ERROR);
     expect(str_contains($acceptedTermsJson, $physicalRef))->toBeFalse()
+        ->and(str_contains($acceptedTermsJson, $sellerRef))->toBeFalse()
         ->and(str_contains($acceptedTermsJson, 'sellableRef'))->toBeFalse()
+        ->and(str_contains($acceptedTermsJson, 'sellerRef'))->toBeFalse()
+        ->and(array_key_exists('seller', $accepted->terms))->toBeFalse()
         ->and(str_contains($acceptedTermsJson, 'public-tee-s'))->toBeTrue();
 });

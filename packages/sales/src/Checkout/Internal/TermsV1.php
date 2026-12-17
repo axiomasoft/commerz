@@ -46,7 +46,6 @@ final class TermsV1
         ?SelectedPickup $selectedPickup = null,
         bool $testMode = false,
         array $aliases = [],
-        ?string $sellerRef = null,
         string $saleTermsVersion = '1',
         string $rulesVersion = '1',
     ): array {
@@ -67,7 +66,6 @@ final class TermsV1
             'rulesVersion' => $rulesVersion,
             'store' => $store?->code,
             'channel' => $channel !== null ? $channel->code : $cart->channel->value,
-            'seller' => $sellerRef,
             'currency' => $cart->currency->code,
             'locale' => $cart->locale,
             'codes' => $quote->codes,

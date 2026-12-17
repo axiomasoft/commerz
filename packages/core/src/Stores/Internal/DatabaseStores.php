@@ -7,6 +7,7 @@ namespace Commerz\Stores\Internal;
 use Commerz\Configuration\CommerzOptions;
 use Commerz\Identity\Uuid7;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Pagination\Cursor;
 use Commerz\Pagination\Page;
@@ -41,6 +42,7 @@ final readonly class DatabaseStores implements Stores
         private TableNames $tables,
         private Transactions $transactions,
         private CommittedEvents $events,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function create(CreateStore $command): StoreView
@@ -96,6 +98,7 @@ final readonly class DatabaseStores implements Stores
     public function archive(ArchiveStore $command): StoreView
     {
         return $this->transactions->run(function () use ($command): StoreView {
+            $this->termsGuard?->exclusive();
             $store = $this->lock($command->store);
 
             if ($store->status === StoreStatus::Archived) {
