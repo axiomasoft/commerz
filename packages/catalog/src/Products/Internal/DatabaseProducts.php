@@ -37,6 +37,7 @@ use Commerz\Errors\InvalidCommand;
 use Commerz\Identity\Uuid7;
 use Commerz\Measures\LocalizedText;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Outbox\Contracts\Outbox;
 use Commerz\Outbox\Data\IntegrationEvent;
@@ -72,6 +73,7 @@ final readonly class DatabaseProducts implements Products
         private BatchAttributeProcessor $batchAttributes,
         private Outbox $outbox,
         private Clock $clock,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function create(CreateProduct $command): ProductView
@@ -130,6 +132,7 @@ final readonly class DatabaseProducts implements Products
     public function update(UpdateProduct $command): ProductView
     {
         return $this->transactions->run(function () use ($command): ProductView {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             $row = $this->lockWritable($command->product);
             $changes = [];
@@ -169,6 +172,7 @@ final readonly class DatabaseProducts implements Products
     public function setAttributes(SetProductAttributes $command): ProductView
     {
         return $this->transactions->run(function () use ($command): ProductView {
+            $this->termsGuard?->exclusive();
             $row = $this->lockWritable($command->product);
 
             $this->writer->write(
@@ -187,6 +191,7 @@ final readonly class DatabaseProducts implements Products
     public function archive(ArchiveProduct $command): ProductView
     {
         return $this->transactions->run(function () use ($command): ProductView {
+            $this->termsGuard?->exclusive();
             $row = $this->lock($command->product);
 
             if (Rows::string($row, 'status') === ProductStatus::Archived->value) {
@@ -222,6 +227,7 @@ final readonly class DatabaseProducts implements Products
         }
 
         return $this->transactions->run(function () use ($command): UpsertProductsResult {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             $isPg = $db instanceof Connection && $db->getDriverName() === 'pgsql';
             $productsTable = $this->tables->table('products');
