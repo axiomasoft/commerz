@@ -9,6 +9,7 @@ use Commerz\Errors\InvalidCommand;
 use Commerz\Identity\Uuid7;
 use Commerz\Money\Currency;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Pagination\Cursor;
 use Commerz\Pagination\Page;
@@ -56,11 +57,13 @@ final readonly class DatabasePriceLists implements PriceLists
         private Transactions $transactions,
         private CommittedEvents $events,
         private Channels $channels,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function create(CreatePriceList $command): PriceListView
     {
         return $this->transactions->run(function () use ($command): PriceListView {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             $channels = self::unique($command->channels);
 
@@ -105,6 +108,7 @@ final readonly class DatabasePriceLists implements PriceLists
     public function update(UpdatePriceList $command): PriceListView
     {
         return $this->transactions->run(function () use ($command): PriceListView {
+            $this->termsGuard?->exclusive();
             $row = $this->lockActive($command->priceList, 'for no key update');
             $currency = Currency::of(Rows::string($row, 'currency'));
             $code = Rows::string($row, 'code');
@@ -181,6 +185,7 @@ final readonly class DatabasePriceLists implements PriceLists
     public function assignChannels(AssignPriceListChannels $command): PriceListView
     {
         return $this->transactions->run(function () use ($command): PriceListView {
+            $this->termsGuard?->exclusive();
             $row = $this->lockActive($command->priceList, 'for share');
             $currency = Currency::of(Rows::string($row, 'currency'));
             $channels = self::unique($command->channels);
@@ -200,6 +205,7 @@ final readonly class DatabasePriceLists implements PriceLists
     public function unassignChannels(UnassignPriceListChannels $command): PriceListView
     {
         return $this->transactions->run(function () use ($command): PriceListView {
+            $this->termsGuard?->exclusive();
             $this->lockActive($command->priceList, 'for share');
 
             $removed = $this->db()->table($this->tables->table('price_list_channels'))
@@ -218,6 +224,7 @@ final readonly class DatabasePriceLists implements PriceLists
     public function archive(ArchivePriceList $command): PriceListView
     {
         return $this->transactions->run(function () use ($command): PriceListView {
+            $this->termsGuard?->exclusive();
             $row = $this->lock($command->priceList, 'for no key update');
 
             if (Rows::string($row, 'status') === PriceListStatus::Active->value) {
@@ -232,6 +239,7 @@ final readonly class DatabasePriceLists implements PriceLists
     public function restore(RestorePriceList $command): PriceListView
     {
         return $this->transactions->run(function () use ($command): PriceListView {
+            $this->termsGuard?->exclusive();
             $row = $this->lock($command->priceList, 'for no key update');
 
             if (Rows::string($row, 'status') === PriceListStatus::Archived->value) {

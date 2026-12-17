@@ -8,6 +8,7 @@ use Commerz\Configuration\CommerzOptions;
 use Commerz\Errors\InvalidCommand;
 use Commerz\Identity\Uuid7;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Pagination\Cursor;
 use Commerz\Pagination\Page;
@@ -47,11 +48,13 @@ final readonly class DatabaseZones implements Zones
         private Transactions $transactions,
         private CommittedEvents $events,
         private ZoneRows $rows,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function create(CreateZone $command): ZoneView
     {
         return $this->transactions->run(function () use ($command): ZoneView {
+            $this->termsGuard?->exclusive();
             $this->assertMemberLimit($command->members);
 
             $db = $this->db();
@@ -82,6 +85,7 @@ final readonly class DatabaseZones implements Zones
     public function update(UpdateZone $command): ZoneView
     {
         return $this->transactions->run(function () use ($command): ZoneView {
+            $this->termsGuard?->exclusive();
             $row = $this->lockActive($command->id);
 
             if ($command->name !== Rows::string($row, 'name')) {
@@ -96,6 +100,7 @@ final readonly class DatabaseZones implements Zones
     public function setMembers(SetZoneMembers $command): ZoneView
     {
         return $this->transactions->run(function () use ($command): ZoneView {
+            $this->termsGuard?->exclusive();
             $this->lockActive($command->id);
             $this->assertMemberLimit($command->members);
 
@@ -116,6 +121,7 @@ final readonly class DatabaseZones implements Zones
     public function archive(ArchiveZone $command): ZoneView
     {
         return $this->transactions->run(function () use ($command): ZoneView {
+            $this->termsGuard?->exclusive();
             $row = $this->lock($command->id);
 
             if (Rows::string($row, 'status') === ZoneStatus::Active->value) {
@@ -130,6 +136,7 @@ final readonly class DatabaseZones implements Zones
     public function restore(RestoreZone $command): ZoneView
     {
         return $this->transactions->run(function () use ($command): ZoneView {
+            $this->termsGuard?->exclusive();
             $row = $this->lock($command->id);
 
             if (Rows::string($row, 'status') === ZoneStatus::Archived->value) {

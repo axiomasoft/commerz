@@ -90,7 +90,16 @@ final class TermsV1
 
     public static function hashForQuote(CartRow $cart, QuoteResult $quote): string
     {
-        return Fingerprint::of(self::fromQuote($cart, $quote));
+        return Fingerprint::of([
+            'terms' => self::fromQuote($cart, $quote),
+            'lines' => array_map(
+                static fn (QuotedLine $line): array => [
+                    'lineId' => $line->lineId,
+                    'sellableRef' => (string) $line->sellable->ref,
+                ],
+                $quote->lines,
+            ),
+        ]);
     }
 
     /**
@@ -196,14 +205,16 @@ final class TermsV1
     private static function line(QuotedLine $line, int $position, array $aliases): array
     {
         $ref = (string) $line->sellable->ref;
+        $alias = isset($aliases[$ref]) && trim($aliases[$ref]) !== ''
+            ? trim($aliases[$ref])
+            : $line->sellable->sku;
         $options = $line->sellable->options;
         ksort($options, SORT_STRING);
 
         return [
             'position' => $position,
             'lineId' => $line->lineId,
-            'alias' => $aliases[$ref] ?? $ref,
-            'sellableRef' => $ref,
+            'alias' => $alias,
             'sku' => $line->sellable->sku,
             'name' => $line->sellable->name,
             'kind' => $line->sellable->kind->value,

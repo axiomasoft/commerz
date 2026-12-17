@@ -9,7 +9,6 @@ use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Operations\Fingerprint;
 use Commerz\Ports\Customers\Contracts\CustomerDirectory;
-use Commerz\Ports\Delivery\Enums\DeliveryMode;
 use Commerz\Quotes\Data\QuoteResult;
 use Commerz\Sales\Carts\Enums\CartState;
 use Commerz\Sales\Carts\Exceptions\CartNotFound;
@@ -192,12 +191,12 @@ final readonly class OrderPlacement implements Checkout
             $ships = $ships || $line->sellable->requiresShipping;
         }
 
-        $requiresBuyerAddress = $ships && (
-            $cart->pickupPoint === null
-            || ($quote->delivery !== null && $quote->delivery->mode === DeliveryMode::Shipping)
-        );
+        $confirmedPickup = $quote->delivery !== null
+            && $quote->delivery->mode !== null
+            && $quote->delivery->mode->requiresPickupPoint()
+            && $quote->delivery->pickupPoint !== null;
 
-        if ($requiresBuyerAddress && $cart->shippingAddress === null) {
+        if ($ships && ! $confirmedPickup && $cart->shippingAddress === null) {
             throw new ShippingAddressRequired;
         }
 

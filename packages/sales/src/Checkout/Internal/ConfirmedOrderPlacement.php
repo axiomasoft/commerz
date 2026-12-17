@@ -16,7 +16,6 @@ use Commerz\Ports\Delivery\Contracts\CheckedPickup;
 use Commerz\Ports\Delivery\Data\Parcel;
 use Commerz\Ports\Delivery\Data\PickupChoice;
 use Commerz\Ports\Delivery\Data\SelectedPickup;
-use Commerz\Ports\Delivery\Enums\DeliveryMode;
 use Commerz\Ports\Stock\Exceptions\InsufficientStock;
 use Commerz\Quotes\Data\QuoteResult;
 use Commerz\Quotes\Exceptions\QuoteFailed;
@@ -353,12 +352,12 @@ final readonly class ConfirmedOrderPlacement implements ConfirmedCheckout
             $ships = $ships || $line->sellable->requiresShipping;
         }
 
-        $requiresBuyerAddress = $ships && (
-            $cart->pickupPoint === null
-            || ($quote->delivery !== null && $quote->delivery->mode === DeliveryMode::Shipping)
-        );
+        $confirmedPickup = $quote->delivery !== null
+            && $quote->delivery->mode !== null
+            && $quote->delivery->mode->requiresPickupPoint()
+            && $quote->delivery->pickupPoint !== null;
 
-        if ($requiresBuyerAddress && $cart->shippingAddress === null) {
+        if ($ships && ! $confirmedPickup && $cart->shippingAddress === null) {
             throw new ShippingAddressRequired;
         }
 

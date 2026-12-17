@@ -9,6 +9,7 @@ use Commerz\Errors\InvalidCommand;
 use Commerz\Identity\Uuid7;
 use Commerz\Money\Currency;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Pagination\Cursor;
 use Commerz\Pagination\Page;
@@ -45,6 +46,7 @@ final readonly class DatabaseChannels implements Channels
         private TableNames $tables,
         private Transactions $transactions,
         private CommittedEvents $events,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function create(CreateChannel $command): ChannelView
@@ -92,6 +94,7 @@ final readonly class DatabaseChannels implements Channels
     public function update(UpdateChannel $command): ChannelView
     {
         return $this->transactions->run(function () use ($command): ChannelView {
+            $this->termsGuard?->exclusive();
             $current = $this->lock($command->channel);
 
             if ($current->status === ChannelStatus::Archived) {
@@ -131,6 +134,7 @@ final readonly class DatabaseChannels implements Channels
     public function archive(ArchiveChannel $command): ChannelView
     {
         return $this->transactions->run(function () use ($command): ChannelView {
+            $this->termsGuard?->exclusive();
             $current = $this->lock($command->channel);
 
             if ($current->status === ChannelStatus::Archived) {

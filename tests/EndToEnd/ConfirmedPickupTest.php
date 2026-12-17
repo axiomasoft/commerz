@@ -14,6 +14,12 @@ use Commerz\Ports\Delivery\Data\Address;
 use Commerz\Ports\Delivery\Data\PickupChoice;
 use Commerz\Ports\Delivery\Data\PickupPointDestination;
 use Commerz\Ports\Delivery\Enums\DeliveryMode;
+use Commerz\Pricing\Facades\Pricing;
+use Commerz\Pricing\PriceLists\Data\ListPriceLists;
+use Commerz\Pricing\Prices\Data\SetPrice;
+use Commerz\Pricing\Taxes\Data\DefineTaxZone;
+use Commerz\Pricing\Taxes\Data\SetTaxRate;
+use Commerz\Pricing\Taxes\Data\TaxZoneMember;
 use Commerz\Quotes\Exceptions\QuoteFailed;
 use Commerz\Sales\Carts\Data\AddCartLine;
 use Commerz\Sales\Carts\Data\ChangePickup;
@@ -22,18 +28,24 @@ use Commerz\Sales\Carts\Data\CreateCart;
 use Commerz\Sales\Carts\Data\RemoveCartLine;
 use Commerz\Sales\Carts\Data\SelectDelivery;
 use Commerz\Sales\Carts\Data\SetCartAddress;
+use Commerz\Sales\Carts\Data\SetCartPickupPoint;
 use Commerz\Sales\Carts\Enums\AddressRole;
 use Commerz\Sales\Carts\Enums\CartState;
 use Commerz\Sales\Carts\Exceptions\ShippingAddressRequired;
+use Commerz\Sales\Checkout\Contracts\Checkout;
+use Commerz\Sales\Checkout\Contracts\ConfirmedCheckout;
 use Commerz\Sales\Checkout\Data\ConfirmOffer;
+use Commerz\Sales\Checkout\Data\PlacementReceipt;
 use Commerz\Sales\Checkout\Data\PlaceOrder;
 use Commerz\Sales\Checkout\Data\QuoteOffer;
 use Commerz\Sales\Checkout\Exceptions\CartChanged;
+use Commerz\Sales\Configuration\SalesOptions;
 use Commerz\Sales\Facades\Sales;
 use Commerz\Sales\Orders\Data\CancelOrder;
 use Commerz\Sales\Orders\Data\OrderId;
 use Commerz\Sales\Orders\Enums\CancelReason;
 use Commerz\Sales\Orders\Enums\OrderState;
+use Commerz\Sales\Sales as SalesRoot;
 use Commerz\Shipping\Facades\Shipping;
 use Commerz\Shipping\Methods\Data\CreateMethod;
 use Commerz\Shipping\Methods\Data\DisableMethod;
@@ -41,6 +53,7 @@ use Commerz\Shipping\Methods\Data\MethodId;
 use Commerz\Shipping\Methods\Data\ZoneRate;
 use Commerz\Shipping\Options\Exceptions\DeliveryUnavailable;
 use Commerz\Shipping\PickupPoints\Data\UpsertPickupPoint;
+use Commerz\Shipping\PickupPoints\Enums\PickupPointStatus;
 use Commerz\Shipping\Rates\Data\RateSpec;
 use Commerz\Shipping\Zones\Data\CreateZone;
 use Commerz\Shipping\Zones\Data\ZoneMember;
@@ -332,4 +345,433 @@ it('supports ConfirmedCheckout quote, confirm with version increment, immutable 
 
     expect(DB::table('cmz_operation_receipts')->where('key', $okKey->value)->count())->toBe(1)
         ->and(DB::table('cmz_operation_receipts')->where('key', $staleKey->value)->count())->toBe(0);
+});
+
+/**
+ * Starts a separate PostgreSQL connection (Transaction A) holding a transaction-scoped advisory lock,
+ * runs `$action` on the main connection (Transaction B), and verifies Transaction B waited on the
+ * opposing advisory lock mode until Transaction A committed.
+ *
+ * @param  'shared'|'exclusive'  $holderMode
+ * @param  callable(): mixed  $action
+ * @return array{sawWaiter: bool, observedBeforeCommit: mixed, committedAtUs: int, actionFinishedAtUs: int, actionResult: mixed}
+ */
+function cpRunTwoConnectionFence(string $holderMode, string $verifySql, callable $action, ?string $holderMutationSql = null): array
+{
+    $connection = DB::connection();
+    $rawConfig = $connection->getConfig();
+    $config = is_array($rawConfig) ? $rawConfig : [];
+    $host = is_string($config['host'] ?? null) ? $config['host'] : '127.0.0.1';
+    $port = is_int($config['port'] ?? null) || is_string($config['port'] ?? null) ? (string) $config['port'] : '5432';
+    $database = is_string($config['database'] ?? null) ? $config['database'] : '';
+    $username = is_string($config['username'] ?? null) ? $config['username'] : '';
+    $password = is_string($config['password'] ?? null) ? $config['password'] : '';
+    $searchPath = is_string($config['search_path'] ?? null)
+        ? $config['search_path']
+        : (is_string($config['schema'] ?? null) ? $config['schema'] : null);
+
+    $script = <<<'PHP'
+<?php
+declare(strict_types=1);
+
+$payload = json_decode((string) stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);
+$pdo = new PDO($payload['dsn'], $payload['username'], $payload['password'], [
+    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+]);
+if (is_string($payload['searchPath']) && $payload['searchPath'] !== '') {
+    $pdo->exec('SET search_path TO ' . $payload['searchPath']);
+}
+$pdo->beginTransaction();
+$lockFn = $payload['holderMode'] === 'shared' ? 'pg_advisory_xact_lock_shared' : 'pg_advisory_xact_lock';
+$expectedWaitMode = $payload['holderMode'] === 'shared' ? 'ExclusiveLock' : 'ShareLock';
+$pdo->query("SELECT {$lockFn}(1129142785, 1)")->fetch();
+if (is_string($payload['holderMutationSql']) && $payload['holderMutationSql'] !== '') {
+    $pdo->exec($payload['holderMutationSql']);
+}
+fwrite(STDOUT, "READY\n");
+fflush(STDOUT);
+
+$deadline = microtime(true) + 4.0;
+$sawWaiter = false;
+while (microtime(true) < $deadline) {
+    $stmt = $pdo->prepare(
+        "SELECT count(*) FROM pg_locks
+         WHERE locktype = 'advisory'
+           AND classid = 1129142785
+           AND objid = 1
+           AND mode = ?
+           AND NOT granted
+           AND pid <> pg_backend_pid()"
+    );
+    $stmt->execute([$expectedWaitMode]);
+    if ((int) $stmt->fetchColumn() > 0) {
+        $sawWaiter = true;
+        break;
+    }
+    usleep(10_000);
+}
+
+$observed = $pdo->query($payload['verifySql'])->fetchColumn();
+$committedAtUs = (int) round(microtime(true) * 1_000_000);
+$pdo->commit();
+
+fwrite(STDOUT, json_encode([
+    'sawWaiter' => $sawWaiter,
+    'observedBeforeCommit' => $observed,
+    'committedAtUs' => $committedAtUs,
+], JSON_THROW_ON_ERROR) . "\n");
+fflush(STDOUT);
+PHP;
+
+    $spec = [
+        0 => ['pipe', 'r'],
+        1 => ['pipe', 'w'],
+        2 => ['pipe', 'w'],
+    ];
+
+    $input = json_encode([
+        'dsn' => "pgsql:host={$host};port={$port};dbname={$database}",
+        'username' => $username,
+        'password' => $password,
+        'searchPath' => $searchPath,
+        'holderMode' => $holderMode,
+        'verifySql' => $verifySql,
+        'holderMutationSql' => $holderMutationSql,
+    ], JSON_THROW_ON_ERROR);
+
+    $inlineCode = preg_replace('/\A<\?php\s*/', '', $script);
+    $proc = proc_open([PHP_BINARY, '-r', (string) $inlineCode], $spec, $pipes);
+
+    if (! is_resource($proc)) {
+        Assert::fail('Failed to launch second PostgreSQL connection worker.');
+    }
+
+    fwrite($pipes[0], $input);
+    fclose($pipes[0]);
+
+    $readyLine = fgets($pipes[1]);
+    if ($readyLine === false || trim($readyLine) !== 'READY') {
+        $stderr = stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($proc);
+        Assert::fail('Second PG connection failed before READY: '.(string) $stderr);
+    }
+
+    $actionResult = $action();
+    $actionFinishedAtUs = (int) round(microtime(true) * 1_000_000);
+
+    $jsonLine = fgets($pipes[1]);
+    $stderr = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $exitCode = proc_close($proc);
+
+    if ($exitCode !== 0 || ! is_string($jsonLine) || trim($jsonLine) === '') {
+        Assert::fail("Second PG connection exited with {$exitCode}: ".(string) $stderr);
+    }
+
+    /** @var array{sawWaiter: bool, observedBeforeCommit: mixed, committedAtUs: int} $decoded */
+    $decoded = json_decode(trim($jsonLine), true, 16, JSON_THROW_ON_ERROR);
+
+    return [
+        'sawWaiter' => $decoded['sawWaiter'],
+        'observedBeforeCommit' => $decoded['observedBeforeCommit'],
+        'committedAtUs' => $decoded['committedAtUs'],
+        'actionFinishedAtUs' => $actionFinishedAtUs,
+        'actionResult' => $actionResult,
+    ];
+}
+
+it('enforces WriterFence across two PG connections for pickup point disable, price mutation, and confirm', function (): void {
+    $world = ShopWorld::build();
+    cpSetupPickup($world);
+
+    // 1) Transaction A holds SaleTermsGuard::shared(); Transaction B disables pickup point and waits on exclusive() until A commits.
+    $pickupFence = cpRunTwoConnectionFence(
+        holderMode: 'shared',
+        verifySql: "SELECT status FROM cmz_shipping_pickup_points WHERE provider = 'local' AND code = 'p1'",
+        action: static fn () => Shipping::pickupPoints()->disable('local', 'p1'),
+    );
+
+    expect($pickupFence['sawWaiter'])->toBeTrue()
+        ->and($pickupFence['observedBeforeCommit'])->toBe('active')
+        ->and($pickupFence['actionFinishedAtUs'])->toBeGreaterThanOrEqual($pickupFence['committedAtUs'])
+        ->and(Shipping::pickupPoints()->findView('local', 'p1')->status)->toBe(PickupPointStatus::Disabled);
+
+    // Re-enable point for next check.
+    Shipping::pickupPoints()->enable('local', 'p1');
+
+    // 2) Transaction A holds SaleTermsGuard::shared(); Transaction B mutates price and waits on exclusive() until A commits.
+    $retailList = Pricing::priceLists()->list(new ListPriceLists)->items[0];
+    $smallRef = (string) $world->small;
+    $priceFence = cpRunTwoConnectionFence(
+        holderMode: 'shared',
+        verifySql: "SELECT amount_minor FROM cmz_prices WHERE sellable_ref = '{$smallRef}' LIMIT 1",
+        action: static fn () => Pricing::prices()->set(new SetPrice($retailList->id, $world->small, Money::of('1500.00', 'RUB'))),
+    );
+
+    $observedPriceBefore = $priceFence['observedBeforeCommit'];
+    $updatedPriceRaw = DB::table('cmz_prices')->where('sellable_ref', $smallRef)->value('amount_minor');
+
+    expect($priceFence['sawWaiter'])->toBeTrue()
+        ->and(is_int($observedPriceBefore) || is_string($observedPriceBefore) ? (int) $observedPriceBefore : -1)->toBe(100_000)
+        ->and($priceFence['actionFinishedAtUs'])->toBeGreaterThanOrEqual($priceFence['committedAtUs'])
+        ->and(is_int($updatedPriceRaw) || is_string($updatedPriceRaw) ? (int) $updatedPriceRaw : -1)->toBe(150_000);
+
+    // 3) ReaderFence: Transaction A holds exclusive() and disables p1; Transaction B confirms offer, waits on shared(), then sees disabled point and rejects.
+    $cart = Sales::carts()->create(new CreateCart(CommerceContext::for($world->channel, Currency::of('RUB'), 'ru')));
+    $cart = Sales::conditionalCartChanges()->quantity(new ChangeQuantity($cart->id, $cart->version, $world->small, 1));
+    $cart = Sales::conditionalCartChanges()->pickup(new ChangePickup(
+        $cart->id,
+        $cart->version,
+        new PickupChoice('pickup', DeliveryMode::LocalPickup, 'local', 'p1'),
+    ));
+    $offer = Sales::confirmedCheckout()->quote(new QuoteOffer(
+        cart: $cart->id,
+        expectedVersion: $cart->version,
+        scopeRef: 'site:s1',
+        subjectRef: 'guest:g1',
+    ));
+
+    $confirmFence = cpRunTwoConnectionFence(
+        holderMode: 'exclusive',
+        verifySql: 'SELECT count(*) FROM cmz_orders',
+        action: static fn () => Sales::confirmedCheckout()->confirm(new ConfirmOffer(
+            cart: $cart->id,
+            offerId: $offer->offerId,
+            cartVersion: $cart->version,
+            termsHash: $offer->termsHash,
+            expectedTotal: $offer->total,
+            idempotencyKey: IdempotencyKey::of('cp-writer-fence-confirm'),
+            scopeRef: 'site:s1',
+            subjectRef: 'guest:g1',
+        )),
+        holderMutationSql: "UPDATE cmz_shipping_pickup_points SET status = 'disabled' WHERE provider = 'local' AND code = 'p1'",
+    );
+
+    $receipt = $confirmFence['actionResult'];
+    if (! $receipt instanceof PlacementReceipt) {
+        Assert::fail('Expected PlacementReceipt from confirm.');
+    }
+
+    $observedOrdersBefore = $confirmFence['observedBeforeCommit'];
+
+    expect($confirmFence['sawWaiter'])->toBeTrue()
+        ->and(is_int($observedOrdersBefore) || is_string($observedOrdersBefore) ? (int) $observedOrdersBefore : -1)->toBe(0)
+        ->and($confirmFence['actionFinishedAtUs'])->toBeGreaterThanOrEqual($confirmFence['committedAtUs'])
+        ->and($receipt->isPlaced())->toBeFalse()
+        ->and($receipt->rejectionCode)->toBe('pickup_unavailable')
+        ->and(DB::table('cmz_orders')->count())->toBe(0)
+        ->and(DB::table('cmz_stock_reservations')->count())->toBe(0);
+});
+
+it('rejects bare cart pickupPoint without validated delivery when require_delivery is false', function (): void {
+    $world = ShopWorld::build();
+    cpSetupPickup($world);
+
+    $previousRequireDelivery = config('commerz-sales.checkout.require_delivery', true);
+    config()->set('commerz-sales.checkout.require_delivery', false);
+    foreach ([SalesOptions::class, Checkout::class, ConfirmedCheckout::class, SalesRoot::class] as $abstract) {
+        app()->forgetInstance($abstract);
+    }
+
+    try {
+        $cart = Sales::carts()->create(new CreateCart(CommerceContext::for($world->channel, Currency::of('RUB'), 'ru')));
+        $cart = Sales::carts()->addLine(new AddCartLine($cart->id, $world->mug, 1));
+
+        // Attach an unvalidated pickup point without selecting any delivery method.
+        $unvalidated = new PickupPointDestination(
+            'nonexistent-point',
+            'local',
+            DeliveryMode::LocalPickup,
+            new Address('RU', city: 'Москва', lines: ['Фейковая, 1']),
+        );
+        $cart = Sales::carts()->setPickupPoint(new SetCartPickupPoint($cart->id, $unvalidated));
+
+        $quote = Sales::carts()->quote($cart->id);
+        expect($quote->delivery)->toBeNull();
+
+        expect(fn () => Sales::checkout()->place(new PlaceOrder(
+            $cart->id,
+            $quote->total,
+            IdempotencyKey::of('cp-b2-unvalidated-pickup'),
+        )))->toThrow(ShippingAddressRequired::class);
+
+        expect(fn () => Sales::confirmedCheckout()->quote(new QuoteOffer(
+            cart: $cart->id,
+            expectedVersion: $cart->version,
+            scopeRef: 'site:s1',
+            subjectRef: 'guest:g1',
+        )))->toThrow(ShippingAddressRequired::class);
+
+        expect(DB::table('cmz_orders')->count())->toBe(0)
+            ->and(DB::table('cmz_stock_reservations')->count())->toBe(0);
+    } finally {
+        config()->set('commerz-sales.checkout.require_delivery', $previousRequireDelivery);
+        foreach ([SalesOptions::class, Checkout::class, ConfirmedCheckout::class, SalesRoot::class] as $abstract) {
+            app()->forgetInstance($abstract);
+        }
+    }
+});
+
+it('uses the authoritative pickup point address for both delivery pricing and tax calculation when point tax zone changes before quote', function (): void {
+    $world = ShopWorld::build();
+    cpSetupPickup($world);
+
+    // Add a regional tax zone RU-SPE with 10% VAT (1000 bp) vs default RU 20% VAT (2000 bp).
+    Pricing::taxes()->defineZone(new DefineTaxZone('ru_spe', 'Saint Petersburg', [new TaxZoneMember('RU', 'RU-SPE')]));
+    Pricing::taxes()->setRate(new SetTaxRate('standard', 'ru_spe', 1000, 'vat'));
+
+    $cart = Sales::carts()->create(new CreateCart(CommerceContext::for($world->channel, Currency::of('RUB'), 'ru')));
+    $cart = Sales::carts()->addLine(new AddCartLine($cart->id, $world->mug, 1));
+    $stalePoint = new PickupPointDestination(
+        'p1',
+        'local',
+        DeliveryMode::LocalPickup,
+        new Address('RU', city: 'Москва', lines: ['Проезд Макетов, 1']),
+        name: 'Пункт 1',
+    );
+    $cart = Sales::carts()->selectDelivery(new SelectDelivery($cart->id, 'pickup', DeliveryMode::LocalPickup, $stalePoint));
+
+    $beforeQuote = Sales::carts()->quote($cart->id);
+    expect($beforeQuote->taxLines)->not->toBeEmpty()
+        ->and($beforeQuote->taxLines[0]->rate->basisPoints)->toBe(2000);
+
+    // Update pickup point p1 in DB to RU-SPE without modifying cmz_carts.pickup_point.
+    Shipping::pickupPoints()->upsert(new UpsertPickupPoint(
+        'local',
+        'p1',
+        LocalizedText::of('ru', 'Пункт 1 СПб'),
+        new Address('RU', region: 'RU-SPE', city: 'Санкт-Петербург', lines: ['Невский пр., 10']),
+        DeliveryMode::LocalPickup,
+        openingHours: '10-18',
+    ));
+
+    // Legacy Carts::quote reflects authoritative RU-SPE address in both delivery and tax stage.
+    $afterQuote = Sales::carts()->quote($cart->id);
+    expect($afterQuote->delivery?->pickupPoint?->address->region)->toBe('RU-SPE')
+        ->and($afterQuote->taxLines)->not->toBeEmpty()
+        ->and($afterQuote->taxLines[0]->rate->basisPoints)->toBe(1000)
+        ->and($afterQuote->totals->taxTotal->amountMinor)->toBeLessThan($beforeQuote->totals->taxTotal->amountMinor);
+
+    // ConfirmedCheckout quote & confirm use the same authoritative RU-SPE address and 10% tax.
+    $offer = Sales::confirmedCheckout()->quote(new QuoteOffer(
+        cart: $cart->id,
+        expectedVersion: $cart->version,
+        scopeRef: 'site:s1',
+        subjectRef: 'guest:g1',
+    ));
+
+    /** @var array{pickupPoint: array{address: array{region: ?string}}} $offerDelivery */
+    $offerDelivery = $offer->terms['delivery'];
+    $offerPickup = $offerDelivery['pickupPoint'];
+    /** @var list<array{taxLines: list<array{rateBp: int}>}> $offerLines */
+    $offerLines = $offer->terms['lines'];
+    expect($offerPickup['address']['region'])->toBe('RU-SPE')
+        ->and($offerLines[0]['taxLines'][0]['rateBp'])->toBe(1000);
+
+    // Moving the pickup point back to RU (20% VAT) between quote and confirm must invalidate the offer.
+    Shipping::pickupPoints()->upsert(new UpsertPickupPoint(
+        'local',
+        'p1',
+        LocalizedText::of('ru', 'Пункт 1'),
+        new Address('RU', city: 'Москва', lines: ['Проезд Макетов, 1']),
+        DeliveryMode::LocalPickup,
+        openingHours: '10-18',
+    ));
+
+    $rejected = Sales::confirmedCheckout()->confirm(new ConfirmOffer(
+        cart: $cart->id,
+        offerId: $offer->offerId,
+        cartVersion: $cart->version,
+        termsHash: $offer->termsHash,
+        expectedTotal: $offer->total,
+        idempotencyKey: IdempotencyKey::of('cp-b3-tax-zone-moved'),
+        scopeRef: 'site:s1',
+        subjectRef: 'guest:g1',
+    ));
+    expect($rejected->isPlaced())->toBeFalse()
+        ->and($rejected->rejectionCode)->toBe('quote_changed')
+        ->and(DB::table('cmz_orders')->count())->toBe(0);
+});
+
+it('keeps physical sellableRef only in private execution_refs and never leaks it into public OfferView terms', function (): void {
+    $world = ShopWorld::build();
+    cpSetupPickup($world);
+
+    $pickupRecordId = Shipping::pickupPoints()->findView('local', 'p1')->id->value;
+    $physicalRef = (string) $world->small;
+
+    $cart = Sales::carts()->create(new CreateCart(CommerceContext::for($world->channel, Currency::of('RUB'), 'ru')));
+    $cart = Sales::conditionalCartChanges()->quantity(new ChangeQuantity($cart->id, $cart->version, $world->small, 1));
+    $cart = Sales::conditionalCartChanges()->pickup(new ChangePickup(
+        $cart->id,
+        $cart->version,
+        new PickupChoice('pickup', DeliveryMode::LocalPickup, 'local', 'p1'),
+    ));
+
+    // 1) With explicit public alias.
+    $aliasedOffer = Sales::confirmedCheckout()->quote(new QuoteOffer(
+        cart: $cart->id,
+        expectedVersion: $cart->version,
+        scopeRef: 'site:s1',
+        subjectRef: 'guest:g1',
+        aliases: [$physicalRef => 'public-tee-s'],
+    ));
+
+    /** @var list<array<string, mixed>> $aliasedLines */
+    $aliasedLines = $aliasedOffer->terms['lines'];
+    $aliasedTermsJson = json_encode($aliasedOffer->terms, JSON_THROW_ON_ERROR);
+    $storedExecutionRefsRaw = DB::table('cmz_checkout_offers')->where('id', $aliasedOffer->offerId)->value('execution_refs');
+    $storedExecutionRefs = is_string($storedExecutionRefsRaw) ? $storedExecutionRefsRaw : '';
+
+    expect($aliasedLines[0]['alias'])->toBe('public-tee-s')
+        ->and(array_key_exists('sellableRef', $aliasedLines[0]))->toBeFalse()
+        ->and(str_contains($aliasedTermsJson, $physicalRef))->toBeFalse()
+        ->and(str_contains($aliasedTermsJson, $pickupRecordId))->toBeFalse()
+        ->and(str_contains($storedExecutionRefs, $physicalRef))->toBeTrue()
+        ->and(str_contains($storedExecutionRefs, $pickupRecordId))->toBeTrue();
+
+    // 2) Without aliases: alias falls back to public SKU, never physical sellableRef.
+    $defaultAliasOffer = Sales::confirmedCheckout()->quote(new QuoteOffer(
+        cart: $cart->id,
+        expectedVersion: $cart->version,
+        scopeRef: 'site:s1',
+        subjectRef: 'guest:g1',
+    ));
+
+    /** @var list<array<string, mixed>> $defaultLines */
+    $defaultLines = $defaultAliasOffer->terms['lines'];
+    $defaultTermsJson = json_encode($defaultAliasOffer->terms, JSON_THROW_ON_ERROR);
+
+    expect($defaultLines[0]['alias'])->toBe('TEE-S')
+        ->and(array_key_exists('sellableRef', $defaultLines[0]))->toBeFalse()
+        ->and(str_contains($defaultTermsJson, $physicalRef))->toBeFalse();
+
+    // 3) Confirmed AcceptedOffer also keeps public terms clean of physical sellableRef.
+    $receipt = Sales::confirmedCheckout()->confirm(new ConfirmOffer(
+        cart: $cart->id,
+        offerId: $aliasedOffer->offerId,
+        cartVersion: $cart->version,
+        termsHash: $aliasedOffer->termsHash,
+        expectedTotal: $aliasedOffer->total,
+        idempotencyKey: IdempotencyKey::of('cp-b4-confirm'),
+        scopeRef: 'site:s1',
+        subjectRef: 'guest:g1',
+        aliases: [$physicalRef => 'public-tee-s'],
+    ));
+
+    expect($receipt->isPlaced())->toBeTrue();
+    $orderId = $receipt->orderId;
+    if (! $orderId instanceof OrderId) {
+        Assert::fail('Expected confirmed order id.');
+    }
+
+    $accepted = Sales::confirmedCheckout()->acceptedForOrder($orderId);
+    expect($accepted)->not->toBeNull();
+    $acceptedTermsJson = json_encode($accepted?->terms, JSON_THROW_ON_ERROR);
+    expect(str_contains($acceptedTermsJson, $physicalRef))->toBeFalse()
+        ->and(str_contains($acceptedTermsJson, 'sellableRef'))->toBeFalse()
+        ->and(str_contains($acceptedTermsJson, 'public-tee-s'))->toBeTrue();
 });

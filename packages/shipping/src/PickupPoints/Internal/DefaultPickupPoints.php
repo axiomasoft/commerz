@@ -7,6 +7,7 @@ namespace Commerz\Shipping\PickupPoints\Internal;
 use Commerz\Configuration\CommerzOptions;
 use Commerz\Context\CommerceContext;
 use Commerz\Identity\Uuid7;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Ports\Delivery\Contracts\PickupPointProvider;
 use Commerz\Ports\Delivery\Data\Parcel;
@@ -39,11 +40,13 @@ final readonly class DefaultPickupPoints implements PickupPoints
         private Transactions $transactions,
         private Contributions $contributions,
         private Clock $clock,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function upsert(UpsertPickupPoint $command): PickupPointView
     {
         return $this->transactions->run(function () use ($command): PickupPointView {
+            $this->termsGuard?->exclusive();
             $table = $this->tables->table('shipping_pickup_points');
             $db = $this->db();
             $now = PgTimestamp::now($this->clock);
@@ -217,6 +220,7 @@ final readonly class DefaultPickupPoints implements PickupPoints
     private function transition(string $provider, string $code, PickupPointStatus $target): PickupPointView
     {
         return $this->transactions->run(function () use ($provider, $code, $target): PickupPointView {
+            $this->termsGuard?->exclusive();
             $table = $this->tables->table('shipping_pickup_points');
             $row = $this->db()->table($table)
                 ->where('provider', $provider)

@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Commerz\Sales\Common\Internal;
 
+use Commerz\Context\CommerceContext;
+use Commerz\Errors\CommerzException;
 use Commerz\Identity\SellableRef;
 use Commerz\Money\Money;
+use Commerz\Ports\Delivery\Contracts\CheckedPickup;
 use Commerz\Ports\Delivery\Data\Parcel;
+use Commerz\Ports\Delivery\Data\PickupChoice;
+use Commerz\Ports\Delivery\Data\PickupPointDestination;
 use Commerz\Ports\Sellables\Contracts\Sellables;
 use Commerz\Ports\Sellables\Data\SellableSnapshot;
 use Commerz\Ports\Sellables\Exceptions\SellableUnavailable;
@@ -27,7 +32,11 @@ use Packman\Attributes\Internal;
 #[Internal]
 final readonly class CartQuoter
 {
-    public function __construct(private Sellables $sellables, private QuotePipeline $pipeline) {}
+    public function __construct(
+        private Sellables $sellables,
+        private QuotePipeline $pipeline,
+        private ?CheckedPickup $checkedPickup = null,
+    ) {}
 
     /**
      * @param  bool  $withDelivery  false quotes the goods alone, to offer delivery methods for them
@@ -52,14 +61,18 @@ final readonly class CartQuoter
         $delivery = null;
 
         if ($withDelivery && $cart->deliveryMethod !== null) {
-            $address = $cart->pickupPoint?->toDeliveryAddress() ?? $cart->shippingAddress ?? throw new ShippingAddressRequired;
+            $parcel = new Parcel(self::shippingWeight($cart->lines, $snapshots), Money::zero($cart->currency));
+            $pickupPoint = $cart->pickupPoint !== null && self::shippingLines($cart->lines, $snapshots) !== []
+                ? $this->authoritativePickup($context, $cart->deliveryMethod, $cart->pickupPoint, $parcel)
+                : $cart->pickupPoint;
+            $address = $pickupPoint?->toDeliveryAddress() ?? $cart->shippingAddress ?? throw new ShippingAddressRequired;
             // The delivery stage replaces the declared value with the value of the goods after discounts.
             $delivery = new DeliverySelection(
                 $cart->deliveryMethod,
                 $address,
-                new Parcel(self::shippingWeight($cart->lines, $snapshots), Money::zero($cart->currency)),
-                $cart->pickupPoint?->mode,
-                $cart->pickupPoint,
+                $parcel,
+                $pickupPoint?->mode,
+                $pickupPoint,
             );
         } elseif ($withDelivery && count($cart->deliveryGroups) === 1) {
             $group = $cart->deliveryGroups[0];
@@ -67,7 +80,11 @@ final readonly class CartQuoter
                 $cart->lines,
                 static fn (CartLineRow $line): bool => in_array($line->id, $group->lineIds, true),
             ));
-            $groupPickup = $group->pickupPoint ?? $cart->pickupPoint;
+            $parcel = new Parcel(self::shippingWeight($groupLines, $snapshots), Money::zero($cart->currency));
+            $rawPickup = $group->pickupPoint ?? $cart->pickupPoint;
+            $groupPickup = $rawPickup !== null && self::shippingLines($groupLines, $snapshots) !== []
+                ? $this->authoritativePickup($context, $group->methodCode, $rawPickup, $parcel)
+                : $rawPickup;
             $address = $groupPickup?->toDeliveryAddress()
                 ?? $group->shippingAddress
                 ?? $cart->shippingAddress
@@ -76,7 +93,7 @@ final readonly class CartQuoter
             $delivery = new DeliverySelection(
                 $group->methodCode,
                 $address,
-                new Parcel(self::shippingWeight($groupLines, $snapshots), Money::zero($cart->currency)),
+                $parcel,
                 $group->mode,
                 $groupPickup,
             );
@@ -134,6 +151,34 @@ final readonly class CartQuoter
             $lines,
             static fn (CartLineRow $line): bool => $snapshots[(string) $line->sellable]->requiresShipping,
         ));
+    }
+
+    private function authoritativePickup(
+        CommerceContext $context,
+        string $methodCode,
+        PickupPointDestination $pickupPoint,
+        Parcel $parcel,
+    ): PickupPointDestination {
+        if ($this->checkedPickup === null || ! $pickupPoint->mode->requiresPickupPoint()) {
+            return $pickupPoint;
+        }
+
+        try {
+            return $this->checkedPickup->resolve(
+                $context,
+                new PickupChoice(
+                    $methodCode,
+                    $pickupPoint->mode,
+                    $pickupPoint->provider,
+                    $pickupPoint->pointId,
+                    $pickupPoint->recipientName,
+                    $pickupPoint->recipientPhone,
+                ),
+                $parcel,
+            )->toDestination($pickupPoint->recipientName, $pickupPoint->recipientPhone);
+        } catch (CommerzException) {
+            return $pickupPoint;
+        }
     }
 
     /**
