@@ -46,6 +46,7 @@ use Commerz\Sales\Carts\Enums\CartKind;
 use Commerz\Sales\Carts\Enums\CartState;
 use Commerz\Sales\Carts\Exceptions\CartLineNotFound;
 use Commerz\Sales\Carts\Exceptions\ShippingAddressRequired;
+use Commerz\Sales\Checkout\Internal\TermsV1;
 use Commerz\Sales\Common\Internal\CartLines;
 use Commerz\Sales\Common\Internal\CartQuoter;
 use Commerz\Sales\Common\Internal\CartRow;
@@ -344,7 +345,11 @@ final readonly class DatabaseCarts implements Carts
 
     public function quote(CartId $id): QuoteResult
     {
-        return $this->quoter->quoteCart($this->rows->get($id->value), $this->now())->quote;
+        $cart = $this->rows->get($id->value);
+        $quote = $this->quoter->quoteCart($cart, $this->now())->quote;
+        $this->rows->recordQuote($cart, TermsV1::hashForQuote($cart, $quote));
+
+        return $quote;
     }
 
     public function quoteSplitDelivery(CartId $id): SplitDeliveryQuote

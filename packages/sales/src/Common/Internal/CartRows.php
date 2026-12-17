@@ -19,6 +19,7 @@ use Commerz\Sales\Carts\Enums\CartKind;
 use Commerz\Sales\Carts\Enums\CartState;
 use Commerz\Sales\Carts\Exceptions\CartNotFound;
 use Commerz\Sales\Carts\Exceptions\CartNotOpen;
+use Commerz\Sales\Checkout\Exceptions\CartChanged;
 use Commerz\Schema\Rows;
 use Commerz\Schema\TableNames;
 use Commerz\Stores\Data\ChannelId;
@@ -113,16 +114,61 @@ final readonly class CartRows
     }
 
     /**
-     * Marks a locked cart placed. The version stays: a repeated placement with the same idempotency key must find the
-     * fingerprint it was first made with.
+     * Records the version and canonical terms hash of the last quote shown for an open cart, without bumping its version.
      */
-    public function convert(CartRow $cart): void
+    public function recordQuote(CartRow $cart, string $termsHash): void
     {
-        $now = PgTimestamp::now();
+        if (! $cart->supportsQuoteTracking || $cart->state !== CartState::Open) {
+            return;
+        }
+
+        if ($cart->lastQuotedVersion === $cart->version && $cart->lastQuotedTermsHash === $termsHash) {
+            return;
+        }
 
         $this->db()->table($this->tables->table('carts'))
             ->where('id', $cart->id)
-            ->update(['state' => CartState::Converted->value, 'converted_at' => $now, 'updated_at' => $now]);
+            ->where('state', CartState::Open->value)
+            ->where('version', $cart->version)
+            ->update([
+                'last_quoted_version' => $cart->version,
+                'last_quoted_terms_hash' => $termsHash,
+            ]);
+    }
+
+    /**
+     * Marks a locked cart placed. Legacy `Checkout::place()` / `placeGroup()` keep `$advanceVersion = false` so
+     * repeated placements with the same idempotency key see the original version fingerprint; `ConfirmedCheckout`
+     * passes `$advanceVersion = true` so conversion advances the version atomically.
+     */
+    public function convert(CartRow $cart, bool $advanceVersion = false): void
+    {
+        $now = PgTimestamp::now();
+
+        if (! $advanceVersion) {
+            $this->db()->table($this->tables->table('carts'))
+                ->where('id', $cart->id)
+                ->update(['state' => CartState::Converted->value, 'converted_at' => $now, 'updated_at' => $now]);
+
+            return;
+        }
+
+        $updated = $this->db()->table($this->tables->table('carts'))
+            ->where('id', $cart->id)
+            ->where('state', CartState::Open->value)
+            ->where('version', $cart->version)
+            ->update([
+                'state' => CartState::Converted->value,
+                'converted_at' => $now,
+                'version' => $cart->version + 1,
+                'updated_at' => $now,
+            ]);
+
+        if ($updated !== 1) {
+            $current = $this->find($cart->id);
+
+            throw new CartChanged($cart->id, $cart->version, $current !== null ? $current->version : $cart->version);
+        }
     }
 
     public function view(CartRow $cart): CartView
@@ -185,6 +231,9 @@ final readonly class CartRows
             $billing = Rows::nullableString($row, 'billing_address');
             $pickupPoint = property_exists($row, 'pickup_point') ? Rows::nullableString($row, 'pickup_point') : null;
             $deliveryGroups = property_exists($row, 'delivery_groups') ? Rows::nullableString($row, 'delivery_groups') : null;
+            $supportsQuoteTracking = property_exists($row, 'last_quoted_version') && property_exists($row, 'last_quoted_terms_hash');
+            $lastQuotedVersion = $supportsQuoteTracking ? Rows::nullableInt($row, 'last_quoted_version') : null;
+            $lastQuotedTermsHash = $supportsQuoteTracking ? Rows::nullableString($row, 'last_quoted_terms_hash') : null;
 
             return new CartRow(
                 Rows::string($row, 'id'),
@@ -206,6 +255,9 @@ final readonly class CartRows
                 $lines[Rows::string($row, 'id')] ?? [],
                 $pickupPoint === null ? null : SalesCodec::pickupPointFromJson($pickupPoint),
                 $deliveryGroups === null ? [] : SalesCodec::deliveryGroupsFromJson($deliveryGroups),
+                $lastQuotedVersion,
+                $lastQuotedTermsHash,
+                $supportsQuoteTracking,
             );
         }, $rows);
     }

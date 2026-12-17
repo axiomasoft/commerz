@@ -124,9 +124,9 @@ final readonly class DefaultPickupPoints implements PickupPoints
 
     public function find(string $pointId, CommerceContext $context, ?string $provider = null): PickupPoint
     {
-        if ($provider !== null && $this->contributions->has(PickupPointProvider::KIND, $provider)) {
+        if ($provider !== null && $provider !== DatabasePickupPointProvider::KEY && $this->contributions->has(PickupPointProvider::KIND, $provider)) {
             $found = $this->contributions->get(PickupPointProvider::KIND, $provider, PickupPointProvider::class)->find($pointId, $context);
-            if ($found instanceof PickupPoint) {
+            if ($found instanceof PickupPoint && $found->provider === $provider) {
                 return $found;
             }
         }
@@ -144,6 +144,10 @@ final readonly class DefaultPickupPoints implements PickupPoints
         }
 
         foreach ($this->contributions->keys(PickupPointProvider::KIND) as $key) {
+            if ($provider !== null && ($key === DatabasePickupPointProvider::KEY || $key === $provider)) {
+                continue;
+            }
+
             $candidate = $this->contributions->get(PickupPointProvider::KIND, $key, PickupPointProvider::class)->find($pointId, $context);
 
             if ($candidate instanceof PickupPoint && ($provider === null || $candidate->provider === $provider)) {

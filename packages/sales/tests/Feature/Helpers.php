@@ -14,6 +14,7 @@ use Commerz\Ports\Delivery\Data\Address;
 use Commerz\Ports\Sellables\Data\SellableSnapshot;
 use Commerz\Ports\Sellables\Enums\SellableKind;
 use Commerz\Sales\Carts\Contracts\Carts;
+use Commerz\Sales\Carts\Contracts\ConditionalCartChanges;
 use Commerz\Sales\Carts\Data\AddCartLine;
 use Commerz\Sales\Carts\Data\CartId;
 use Commerz\Sales\Carts\Data\CartView;
@@ -21,6 +22,7 @@ use Commerz\Sales\Carts\Data\CreateCart;
 use Commerz\Sales\Carts\Data\SetCartAddress;
 use Commerz\Sales\Carts\Enums\AddressRole;
 use Commerz\Sales\Checkout\Contracts\Checkout;
+use Commerz\Sales\Checkout\Contracts\ConfirmedCheckout;
 use Commerz\Sales\Checkout\Data\PlaceOrder;
 use Commerz\Sales\Common\Internal\OrderLedger;
 use Commerz\Sales\Common\Internal\OrderLocks;
@@ -130,7 +132,7 @@ function slsConfig(array $sections): void
         config(["commerz-sales.{$section}" => $values + $current]);
     }
 
-    foreach ([SalesOptions::class, Carts::class, Checkout::class, Orders::class, OrderChanges::class, Payments::class, Fulfillments::class, Returns::class, Refunds::class, Sales::class] as $abstract) {
+    foreach ([SalesOptions::class, Carts::class, ConditionalCartChanges::class, Checkout::class, ConfirmedCheckout::class, Orders::class, OrderChanges::class, Payments::class, Fulfillments::class, Returns::class, Refunds::class, Sales::class] as $abstract) {
         app()->forgetInstance($abstract);
     }
 }
@@ -277,7 +279,7 @@ function slsTruncate(): void
     DB::statement('truncate cmz_payment_captures, cmz_payment_sessions, cmz_payment_collections, cmz_payment_events, cmz_refunds, cmz_payments, cmz_return_lines, cmz_returns,'
         .' cmz_fulfillment_order_lines, cmz_fulfillment_orders,'
         .' cmz_fulfillment_lines, cmz_fulfillments, cmz_order_change_actions, cmz_order_changes, cmz_order_events,'
-        .' cmz_order_lines, cmz_orders, cmz_cart_lines,'
+        .' cmz_order_lines, cmz_orders, cmz_checkout_offers, cmz_cart_lines,'
         .' cmz_carts, cmz_channels, cmz_stores, cmz_outbox_messages, cmz_operation_receipts cascade');
 }
 

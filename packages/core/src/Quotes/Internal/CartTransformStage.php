@@ -151,6 +151,8 @@ final readonly class CartTransformStage implements QuoteStage, QuoteStagePolicy
                     $delivery->parcel->widthMm,
                     $delivery->parcel->heightMm,
                 ),
+                $delivery->mode,
+                $delivery->pickupPoint,
             );
             $currentInput = $currentInput->withLines($currentInput->lines, $delivery);
         }

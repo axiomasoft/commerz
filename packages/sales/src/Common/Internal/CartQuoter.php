@@ -58,6 +58,8 @@ final readonly class CartQuoter
                 $cart->deliveryMethod,
                 $address,
                 new Parcel(self::shippingWeight($cart->lines, $snapshots), Money::zero($cart->currency)),
+                $cart->pickupPoint?->mode,
+                $cart->pickupPoint,
             );
         } elseif ($withDelivery && count($cart->deliveryGroups) === 1) {
             $group = $cart->deliveryGroups[0];
@@ -65,9 +67,9 @@ final readonly class CartQuoter
                 $cart->lines,
                 static fn (CartLineRow $line): bool => in_array($line->id, $group->lineIds, true),
             ));
-            $address = $group->pickupPoint?->toDeliveryAddress()
+            $groupPickup = $group->pickupPoint ?? $cart->pickupPoint;
+            $address = $groupPickup?->toDeliveryAddress()
                 ?? $group->shippingAddress
-                ?? $cart->pickupPoint?->toDeliveryAddress()
                 ?? $cart->shippingAddress
                 ?? throw new ShippingAddressRequired;
 
@@ -75,6 +77,8 @@ final readonly class CartQuoter
                 $group->methodCode,
                 $address,
                 new Parcel(self::shippingWeight($groupLines, $snapshots), Money::zero($cart->currency)),
+                $group->mode,
+                $groupPickup,
             );
         }
 

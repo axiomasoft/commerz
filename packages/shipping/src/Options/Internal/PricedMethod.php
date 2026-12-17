@@ -7,6 +7,7 @@ namespace Commerz\Shipping\Options\Internal;
 use Commerz\Measures\LocalizedText;
 use Commerz\Money\Money;
 use Commerz\Ports\Delivery\Data\DeliveryOption;
+use Commerz\Ports\Delivery\Data\PickupPointDestination;
 use Commerz\Ports\Delivery\Enums\DeliveryMode;
 use Commerz\Shipping\Options\Data\MethodVerdict;
 use LogicException;
@@ -32,6 +33,7 @@ final readonly class PricedMethod
         public ?int $etaDays = null,
         public bool $freeAbove = false,
         public DeliveryMode $mode = DeliveryMode::Shipping,
+        public ?PickupPointDestination $pickupPoint = null,
     ) {}
 
     public static function notFound(string $methodCode): self

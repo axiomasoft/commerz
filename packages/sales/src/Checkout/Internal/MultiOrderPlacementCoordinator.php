@@ -67,6 +67,12 @@ final readonly class MultiOrderPlacementCoordinator
 
     public function placeSingle(PlaceOrder $command, Placement $placement): OrderView
     {
+        return $this->placeSingleWithEvent($command, $placement)['order'];
+    }
+
+    /** @return array{order: OrderView, eventId: string} */
+    public function placeSingleWithEvent(PlaceOrder $command, Placement $placement): array
+    {
         if (count($this->splitter->split($placement->quote)) > 1) {
             throw new InvalidCommand('cart', 'use placeGroup() for multiple sellers', 'sales.multi_seller_split_unsupported');
         }
@@ -78,9 +84,9 @@ final readonly class MultiOrderPlacementCoordinator
 
         $this->reserve($id, $placement, $placement->quote);
         $this->consumePromotions($placement, 'order:'.$id->value);
-        $this->announce($id, $number, $command, $placement, $placement->quote);
+        $eventId = $this->announce($id, $number, $command, $placement, $placement->quote);
 
-        return $this->orders->get($id->value);
+        return ['order' => $this->orders->get($id->value), 'eventId' => $eventId];
     }
 
     public function placeGrouped(PlaceOrder $command, Placement $placement): PlacedOrderGroup
@@ -209,7 +215,7 @@ final readonly class MultiOrderPlacementCoordinator
         }
     }
 
-    private function announce(OrderId $id, string $number, PlaceOrder $command, Placement $placement, QuoteResult $quote): void
+    private function announce(OrderId $id, string $number, PlaceOrder $command, Placement $placement, QuoteResult $quote): string
     {
         $cart = $placement->cart;
         $total = $quote->total;
@@ -218,15 +224,18 @@ final readonly class MultiOrderPlacementCoordinator
             'total_minor' => $total->amountMinor,
             'currency' => $total->currency->code,
         ]);
-        $this->outbox->record(IntegrationEvent::of('sales.order_placed', 'order:'.$id->value, [
+        $event = IntegrationEvent::of('sales.order_placed', 'order:'.$id->value, [
             'order_id' => $id->value,
             'number' => $number,
             'channel_id' => $placement->channel->id->value,
             'customer_ref' => $cart->customer === null ? null : (string) $cart->customer,
             'total_minor' => $total->amountMinor,
             'currency' => $total->currency->code,
-        ]));
+        ]);
+        $this->outbox->record($event);
         $this->events->dispatch(new OrderPlaced($id, $number));
+
+        return $event->eventId;
     }
 
     /** The number is drawn inside the transaction (D34) and checked before it reaches the table. @throws InvalidOrderNumber */

@@ -4,12 +4,26 @@ declare(strict_types=1);
 
 namespace Commerz\Sales\Laravel\Registrars;
 
+use Commerz\Operations\Contracts\OperationReceipts;
+use Commerz\Operations\Contracts\SaleTermsGuard;
+use Commerz\Operations\Contracts\Transactions;
+use Commerz\Ports\Customers\Contracts\CustomerDirectory;
+use Commerz\Ports\Delivery\Contracts\CheckedPickup;
 use Commerz\Sales\Carts\Contracts\Carts;
+use Commerz\Sales\Carts\Contracts\ConditionalCartChanges;
 use Commerz\Sales\Carts\Internal\DatabaseCarts;
+use Commerz\Sales\Carts\Internal\LockedCartChanges;
 use Commerz\Sales\Checkout\Contracts\Checkout;
+use Commerz\Sales\Checkout\Contracts\ConfirmedCheckout;
 use Commerz\Sales\Checkout\Contracts\OrderSplitterPort;
+use Commerz\Sales\Checkout\Internal\CheckoutOffers;
+use Commerz\Sales\Checkout\Internal\ConfirmedOrderPlacement;
+use Commerz\Sales\Checkout\Internal\MultiOrderPlacementCoordinator;
 use Commerz\Sales\Checkout\Internal\OrderPlacement;
 use Commerz\Sales\Checkout\Internal\SingleOrderSplitter;
+use Commerz\Sales\Common\Internal\CartLines;
+use Commerz\Sales\Common\Internal\CartQuoter;
+use Commerz\Sales\Common\Internal\CartRows;
 use Commerz\Sales\Configuration\SalesOptions;
 use Commerz\Sales\Diagnostics\SalesDoctorCheck;
 use Commerz\Sales\Exchanges\Contracts\Exchanges;
@@ -38,6 +52,9 @@ use Commerz\Sales\Returns\Contracts\Returns;
 use Commerz\Sales\Returns\Internal\DatabaseReturns;
 use Commerz\Sales\Sales;
 use Commerz\Schema\CommerzSchemaSets;
+use Commerz\Stores\Contracts\Channels;
+use Commerz\Stores\Contracts\Stores;
+use Commerz\Time\Contracts\Clock;
 use Illuminate\Console\Events\ArtisanStarting;
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Events\Dispatcher;
@@ -68,8 +85,32 @@ final class SalesRegistrar implements PackageRegistrar
         CommerzSchemaSets::governMigrations($app);
 
         $app->singleton(Carts::class, DatabaseCarts::class);
+        $app->singleton(ConditionalCartChanges::class, static fn (Application $app): LockedCartChanges => new LockedCartChanges(
+            transactions: $app->make(Transactions::class),
+            rows: $app->make(CartRows::class),
+            lines: $app->make(CartLines::class),
+            quoter: $app->make(CartQuoter::class),
+            clock: $app->make(Clock::class),
+            checkedPickup: $app->bound(CheckedPickup::class) ? $app->make(CheckedPickup::class) : null,
+        ));
         $app->singletonIf(OrderSplitterPort::class, SingleOrderSplitter::class);
         $app->singleton(Checkout::class, OrderPlacement::class);
+        $app->singleton(ConfirmedCheckout::class, static fn (Application $app): ConfirmedOrderPlacement => new ConfirmedOrderPlacement(
+            transactions: $app->make(Transactions::class),
+            termsGuard: $app->make(SaleTermsGuard::class),
+            receipts: $app->make(OperationReceipts::class),
+            contributions: $app->make(Contributions::class),
+            channels: $app->make(Channels::class),
+            stores: $app->make(Stores::class),
+            customers: $app->make(CustomerDirectory::class),
+            carts: $app->make(CartRows::class),
+            quoter: $app->make(CartQuoter::class),
+            config: $app->make(SalesOptions::class),
+            coordinator: $app->make(MultiOrderPlacementCoordinator::class),
+            offers: $app->make(CheckoutOffers::class),
+            clock: $app->make(Clock::class),
+            checkedPickup: $app->bound(CheckedPickup::class) ? $app->make(CheckedPickup::class) : null,
+        ));
         $app->singleton(Orders::class, DatabaseOrders::class);
         $app->singletonIf(OrderChangeCompensator::class, DefaultOrderChangeCompensator::class);
         $app->singleton(OrderChanges::class, DatabaseOrderChanges::class);
