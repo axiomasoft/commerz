@@ -27,12 +27,14 @@ use Commerz\Sales\Carts\Exceptions\SellableNotPurchasable;
 use Commerz\Sales\Carts\Exceptions\ShippingAddressRequired;
 use Commerz\Sales\Checkout\Contracts\Checkout;
 use Commerz\Sales\Checkout\Contracts\OrderSplitterPort;
+use Commerz\Sales\Checkout\Data\AcceptedQuoteDigest;
 use Commerz\Sales\Checkout\Data\PlaceOrder;
 use Commerz\Sales\Checkout\Exceptions\CartAlreadyPlaced;
 use Commerz\Sales\Checkout\Exceptions\CartChanged;
 use Commerz\Sales\Checkout\Exceptions\CartEmpty;
 use Commerz\Sales\Checkout\Exceptions\DeliveryRequired;
 use Commerz\Sales\Checkout\Exceptions\QuoteChanged;
+use Commerz\Sales\Checkout\Exceptions\QuoteCompositionChanged;
 use Commerz\Sales\Common\Internal\CartQuoter;
 use Commerz\Sales\Common\Internal\CartRow;
 use Commerz\Sales\Common\Internal\CartRows;
@@ -99,8 +101,9 @@ final readonly class OrderPlacement implements Checkout
         }
 
         $placement = $this->prepare($command, $cart);
+        $digest = $command->expectedQuoteDigest === null ? null : AcceptedQuoteDigest::fromQuote($placement->quote);
 
-        return $this->transact($command, $cart, fn (): OrderView => $this->write($command, $placement));
+        return $this->transact($command, $cart, fn (): OrderView => $this->write($command, $placement, $digest));
     }
 
     /**
@@ -154,9 +157,8 @@ final readonly class OrderPlacement implements Checkout
     }
 
     /**
-     * Step 4: the transaction, behind the receipt of the idempotency key when there is one. The fingerprint is the
-     * cart, its version and the accepted total: not the quote's fingerprint, which carries the time of the quote, and
-     * the conversion keeps the version, so an honest repeat matches.
+     * Step 4: bind the receipt to the accepted terms only. Conversion keeps the cart version.
+     * Omit the digest entirely for old requests so their receipts still match.
      *
      * @param  callable(): OrderView  $work
      */
@@ -167,14 +169,19 @@ final readonly class OrderPlacement implements Checkout
                 return $work();
             }
 
+            $request = [
+                'cart' => $cart->id,
+                'version' => $cart->version,
+                'expected_total' => [$command->expectedTotal->amountMinor, $command->expectedTotal->currency->code],
+            ];
+            if ($command->expectedQuoteDigest !== null) {
+                $request['expected_quote_digest'] = $command->expectedQuoteDigest->value();
+            }
+
             return $this->receipts->once(
                 self::SCOPE,
                 $command->idempotencyKey,
-                Fingerprint::of([
-                    'cart' => $cart->id,
-                    'version' => $cart->version,
-                    'expected_total' => [$command->expectedTotal->amountMinor, $command->expectedTotal->currency->code],
-                ]),
+                Fingerprint::of($request),
                 $work,
                 static fn (OrderView $order): array => ['order_id' => $order->id->value],
                 fn (array $stored): OrderView => $this->orders->get(self::storedOrderId($stored)),
@@ -183,7 +190,7 @@ final readonly class OrderPlacement implements Checkout
     }
 
     /** Steps 5–9, under the lock of the cart. */
-    private function write(PlaceOrder $command, Placement $placement): OrderView
+    private function write(PlaceOrder $command, Placement $placement, ?AcceptedQuoteDigest $digest): OrderView
     {
         $prepared = $placement->cart;
         $cart = $this->carts->lock($prepared->id);
@@ -195,6 +202,10 @@ final readonly class OrderPlacement implements Checkout
         // The quote was made outside the transaction: a change of the cart since then makes it stale.
         if ($cart->version !== $prepared->version) {
             throw new CartChanged($cart->id, $prepared->version, $cart->version);
+        }
+
+        if ($command->expectedQuoteDigest?->value() !== $digest?->value()) {
+            throw new QuoteCompositionChanged;
         }
 
         $splits = $this->splitter->split($placement->quote);

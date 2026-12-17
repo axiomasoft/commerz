@@ -19,6 +19,7 @@ use Commerz\Sales\Checkout\Exceptions\CartEmpty;
 use Commerz\Sales\Checkout\Exceptions\DeliveryRequired;
 use Commerz\Sales\Checkout\Exceptions\DuplicateOrderNumber;
 use Commerz\Sales\Checkout\Exceptions\QuoteChanged;
+use Commerz\Sales\Checkout\Exceptions\QuoteCompositionChanged;
 use Commerz\Sales\Numbering\Exceptions\InvalidOrderNumber;
 use Commerz\Sales\Orders\Data\OrderView;
 use Commerz\Stores\Exceptions\ChannelArchived;
@@ -43,13 +44,14 @@ interface Checkout
      * @throws CartAlreadyPlaced
      * @throws CartChanged the cart changed between its quote and its lock; quote it again
      * @throws QuoteChanged the cart no longer quotes to `expectedTotal`
+     * @throws QuoteCompositionChanged the financial terms differ from the accepted digest despite the same total
      * @throws SellableUnavailable|SellableNotPurchasable
      * @throws ShippingAddressRequired|DeliveryRequired
      * @throws QuoteFailed
      * @throws ChannelNotFound|ChannelArchived|CurrencyNotAllowed
      * @throws InsufficientStock
      * @throws UsageLimitReached
-     * @throws IdempotencyConflict the key was used for another cart, version or total
+     * @throws IdempotencyConflict the key was used for another cart, version, total or accepted digest
      * @throws DuplicateOrderNumber
      * @throws InvalidOrderNumber|UnsupportedContribution|InvalidConfiguration a misconfigured number generator or promotion usage
      */

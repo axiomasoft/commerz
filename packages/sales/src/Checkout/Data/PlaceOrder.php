@@ -12,7 +12,8 @@ use Packman\Attributes\Api;
 
 /**
  * Places the cart as an order. `$expectedTotal` is the total the buyer accepted (`Carts::quote`); the order is placed
- * only at that total. With an idempotency key a repeated request returns the same order.
+ * only at that total. Pass the digest of the displayed quote to require its composition as well.
+ * With an idempotency key a repeated request returns the same order.
  */
 #[Api(since: '0.1')]
 final readonly class PlaceOrder
@@ -22,5 +23,6 @@ final readonly class PlaceOrder
         public Money $expectedTotal,
         public ?IdempotencyKey $idempotencyKey = null,
         public ?ActorRef $actor = null,
+        public ?AcceptedQuoteDigest $expectedQuoteDigest = null,
     ) {}
 }
