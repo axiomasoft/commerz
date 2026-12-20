@@ -8,13 +8,15 @@ use Commerz\Ports\Delivery\Contracts\DeliveryOptions;
 use Commerz\Ports\Delivery\Data\DeliveryOption;
 use Commerz\Ports\Delivery\Data\DeliveryRequest;
 use Commerz\Shipping\Options\Contracts\ShippingOptions;
+use Commerz\Shipping\Options\Contracts\ShippingZoneQuotePort;
+use Commerz\Shipping\Zones\Contracts\ShippingZoneQuotePort as ZoneShippingZoneQuotePort;
 use Commerz\Shipping\Options\Data\MethodVerdict;
 use Commerz\Shipping\Options\Data\OptionsExplanation;
 use Packman\Attributes\Internal;
 
 /** The options and the `DeliveryOptions` port of the kernel, both answered by `MethodPricer`. */
 #[Internal]
-final readonly class DatabaseShippingOptions implements DeliveryOptions, ShippingOptions
+final readonly class DatabaseShippingOptions implements DeliveryOptions, ShippingOptions, ShippingZoneQuotePort, ZoneShippingZoneQuotePort
 {
     public function __construct(private MethodPricer $pricer) {}
 
@@ -34,6 +36,11 @@ final readonly class DatabaseShippingOptions implements DeliveryOptions, Shippin
         });
 
         return array_map(static fn (PricedMethod $method): DeliveryOption => $method->option($request->context->locale), $available);
+    }
+
+    public function quote(DeliveryRequest $request): array
+    {
+        return $this->list($request);
     }
 
     public function explain(DeliveryRequest $request): OptionsExplanation

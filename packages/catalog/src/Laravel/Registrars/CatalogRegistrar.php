@@ -30,6 +30,7 @@ use Commerz\Catalog\Products\Internal\DatabaseProducts;
 use Commerz\Catalog\ProductTypes\Contracts\ProductTypes;
 use Commerz\Catalog\ProductTypes\Internal\DatabaseProductTypes;
 use Commerz\Catalog\Projection\Contracts\StorefrontProjection;
+use Commerz\Catalog\Projection\Contracts\SellableCatalogProjection;
 use Commerz\Catalog\Projection\Internal\DatabaseStorefrontProjection;
 use Commerz\Catalog\Projection\Internal\StorefrontOutboxProjector;
 use Commerz\Catalog\Relations\Contracts\ProductRelations;
@@ -90,6 +91,7 @@ final class CatalogRegistrar implements PackageRegistrar
         $app->singleton(CatalogSearchOutboxSubscriber::class);
         $app->singleton(DatabaseStorefrontProjection::class);
         $app->singleton(StorefrontProjection::class, DatabaseStorefrontProjection::class);
+        $app->singleton(SellableCatalogProjection::class, DatabaseStorefrontProjection::class);
         $app->singleton(StorefrontOutboxProjector::class);
         $app->singleton(Catalog::class);
     }

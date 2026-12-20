@@ -11,7 +11,7 @@ use Commerz\Catalog\Listings\Enums\ListingStatus;
 use Commerz\Catalog\Products\Data\ProductId;
 use Commerz\Catalog\Products\Enums\ProductStatus;
 use Commerz\Catalog\ProductTypes\Enums\AttributeLevel;
-use Commerz\Catalog\Projection\Contracts\StorefrontProjection;
+use Commerz\Catalog\Projection\Contracts\SellableCatalogProjection;
 use Commerz\Catalog\Projection\Data\ListStorefrontProducts;
 use Commerz\Catalog\Projection\Data\StorefrontProductView;
 use Commerz\Catalog\Projection\Data\StorefrontVariantView;
@@ -51,7 +51,7 @@ use Illuminate\Database\Query\JoinClause;
 use Packman\Attributes\Internal;
 
 #[Internal]
-final readonly class DatabaseStorefrontProjection implements StorefrontProjection
+final readonly class DatabaseStorefrontProjection implements SellableCatalogProjection
 {
     private const string UUID = '/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/';
 
@@ -276,6 +276,16 @@ final readonly class DatabaseStorefrontProjection implements StorefrontProjectio
         }
 
         return $written;
+    }
+
+    public function rebuild(ChannelId $channel): int
+    {
+        return $this->projectChannel($channel);
+    }
+
+    public function rebuildProduct(ProductId $product, ?ChannelId $channel = null): int
+    {
+        return $this->projectProduct($product, $channel);
     }
 
     private function materializeProductInChannel(

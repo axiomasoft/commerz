@@ -16,6 +16,8 @@ use Commerz\Shipping\Diagnostics\ShippingDoctorCheck;
 use Commerz\Shipping\Methods\Contracts\Methods;
 use Commerz\Shipping\Methods\Internal\DatabaseMethods;
 use Commerz\Shipping\Options\Contracts\ShippingOptions as ShippingOptionsContract;
+use Commerz\Shipping\Options\Contracts\ShippingZoneQuotePort;
+use Commerz\Shipping\Zones\Contracts\ShippingZoneQuotePort as ZoneShippingZoneQuotePort;
 use Commerz\Shipping\Options\Internal\DatabaseShippingOptions;
 use Commerz\Shipping\Packing\Contracts\ParcelPacker;
 use Commerz\Shipping\Packing\Internal\WeightAndVolumeParcelPacker;
@@ -56,6 +58,8 @@ final class ShippingRegistrar implements PackageRegistrar
         $app->singleton(Zones::class, DatabaseZones::class);
         $app->singleton(Methods::class, DatabaseMethods::class);
         $app->singleton(ShippingOptionsContract::class, DatabaseShippingOptions::class);
+        $app->singleton(ShippingZoneQuotePort::class, DatabaseShippingOptions::class);
+        $app->singleton(ZoneShippingZoneQuotePort::class, DatabaseShippingOptions::class);
         $app->singleton(Bookings::class, DatabaseBookings::class);
         $app->singleton(PickupPoints::class, DefaultPickupPoints::class);
         $app->singletonIf(ParcelPacker::class, WeightAndVolumeParcelPacker::class);

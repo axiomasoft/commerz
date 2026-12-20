@@ -10681,6 +10681,75 @@
             "enum_backing": null,
             "enum_cases": []
         },
+        "Commerz\\Catalog\\Projection\\Contracts\\SellableCatalogProjection": {
+            "kind": "interface",
+            "layer": "api",
+            "since": "0.1",
+            "final": false,
+            "readonly": false,
+            "abstract": false,
+            "extends": [
+                "Commerz\\Catalog\\Projection\\Contracts\\StorefrontProjection"
+            ],
+            "implements": [],
+            "uses": [],
+            "doc": [],
+            "methods": {
+                "rebuild": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "channel",
+                            "type": "Commerz\\Stores\\Data\\ChannelId",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "int",
+                    "doc": []
+                },
+                "rebuildProduct": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "product",
+                            "type": "Commerz\\Catalog\\Products\\Data\\ProductId",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "channel",
+                            "type": "?Commerz\\Stores\\Data\\ChannelId",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 0
+                        }
+                    ],
+                    "return": "int",
+                    "doc": []
+                }
+            },
+            "properties": {},
+            "constants": [],
+            "enum_backing": null,
+            "enum_cases": []
+        },
         "Commerz\\Catalog\\Projection\\Contracts\\StorefrontProjection": {
             "kind": "interface",
             "layer": "api",

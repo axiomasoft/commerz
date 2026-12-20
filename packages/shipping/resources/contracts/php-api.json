@@ -3234,6 +3234,46 @@
             "enum_backing": null,
             "enum_cases": []
         },
+        "Commerz\\Shipping\\Options\\Contracts\\ShippingZoneQuotePort": {
+            "kind": "interface",
+            "layer": "api",
+            "since": "0.1",
+            "final": false,
+            "readonly": false,
+            "abstract": false,
+            "extends": [
+                "Commerz\\Shipping\\Options\\Contracts\\ShippingOptions"
+            ],
+            "implements": [],
+            "uses": [],
+            "doc": [],
+            "methods": {
+                "quote": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "request",
+                            "type": "Commerz\\Ports\\Delivery\\Data\\DeliveryRequest",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "array",
+                    "doc": []
+                }
+            },
+            "properties": {},
+            "constants": [],
+            "enum_backing": null,
+            "enum_cases": []
+        },
         "Commerz\\Shipping\\Options\\Data\\MethodVerdict": {
             "kind": "class",
             "layer": "api",
@@ -6423,6 +6463,25 @@
                     "final": false
                 }
             ],
+            "enum_backing": null,
+            "enum_cases": []
+        },
+        "Commerz\\Shipping\\Zones\\Contracts\\ShippingZoneQuotePort": {
+            "kind": "interface",
+            "layer": "api",
+            "since": "0.1",
+            "final": false,
+            "readonly": false,
+            "abstract": false,
+            "extends": [
+                "Commerz\\Shipping\\Options\\Contracts\\ShippingZoneQuotePort"
+            ],
+            "implements": [],
+            "uses": [],
+            "doc": [],
+            "methods": {},
+            "properties": {},
+            "constants": [],
             "enum_backing": null,
             "enum_cases": []
         },
