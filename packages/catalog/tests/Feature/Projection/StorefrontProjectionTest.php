@@ -16,6 +16,7 @@ use Commerz\Catalog\Products\Data\CreateProduct;
 use Commerz\Catalog\Products\Data\UpdateProduct;
 use Commerz\Catalog\ProductTypes\Data\CreateProductType;
 use Commerz\Catalog\Projection\Data\ListStorefrontProducts;
+use Commerz\Catalog\Projection\Contracts\SellableCatalogProjection;
 use Commerz\Catalog\Projection\Exceptions\StorefrontProductNotFound;
 use Commerz\Catalog\Projection\Internal\StorefrontOutboxProjector;
 use Commerz\Catalog\Tests\Support\CatalogEngineSqliteHarness;
@@ -260,4 +261,58 @@ it('projects storefront rows via Outbox events (catalog.*, pricing.*, inventory.
     $consumer->consume(IntegrationEvent::of('catalog.product_updated', 'product:'.$product->id->value, [], occurredAt: projectionClock()->now()));
 
     expect(DB::connection('catalog_sqlite')->table('cmz_storefront_products')->count())->toBe(0);
+});
+
+it('rebuilds through the neutral projection port without changing an open cart', function (): void {
+    $pricesMinor = [];
+    $stockUnits = [];
+
+    app()->instance(PriceResolver::class, new class($pricesMinor) implements PriceResolver
+    {
+        /** @param array<string, int> $prices */
+        public function __construct(private array &$prices) {}
+
+        public function resolveMany(array $requests, CommerceContext $context): array
+        {
+            return array_map(function ($request) use ($context): ResolvedPrice {
+                return new ResolvedPrice(Money::ofMinor($this->prices[(string) $request->sellable], $context->currency), null, true, 'price_list:retail');
+            }, $requests);
+        }
+    });
+    app()->instance(StockAvailability::class, new class($stockUnits) implements StockAvailability
+    {
+        /** @param array<string, int> $stock */
+        public function __construct(private array &$stock) {}
+
+        public function check(CheckAvailability $query): AvailabilityAnswer
+        {
+            return new AvailabilityAnswer(array_map(fn (AvailabilityLine $line): LineAvailability => new LineAvailability(
+                $line->sellable,
+                $line->quantity,
+                $this->stock[(string) $line->sellable] ?? 0,
+            ), $query->lines));
+        }
+    });
+
+    $store = app(Stores::class)->create(new CreateStore('main', 'Main', Currency::of('EUR')));
+    $channel = app(Channels::class)->create(new CreateChannel($store->id, 'web', 'Web', [Currency::of('EUR')], ['en'], defaultLocale: 'en'));
+    $type = Catalog::productTypes()->create(new CreateProductType('coat', LocalizedText::of('en', 'Coat')));
+    $product = CatalogEngineSqliteHarness::createProduct(new CreateProduct($type->id, 'coat', LocalizedText::of('en', 'Coat')));
+    $variant = Catalog::variants()->create(new CreateVariant($product->id, 'COAT-1'));
+    Catalog::listings()->publish(new PublishProduct($product->id, $channel->id));
+    $pricesMinor[(string) $variant->sellable] = 12500;
+    $stockUnits[(string) $variant->sellable] = 4;
+
+    $db = DB::connection('catalog_sqlite');
+    $db->statement('create table cmz_carts (id text primary key, state text not null, version integer not null)');
+    $db->statement('create table cmz_cart_lines (id text primary key, cart_id text not null, quantity integer not null, qty_unit text not null, qty_scale integer not null)');
+    $db->table('cmz_carts')->insert(['id' => 'cart-1', 'state' => 'open', 'version' => 2]);
+    $db->table('cmz_cart_lines')->insert(['id' => 'line-1', 'cart_id' => 'cart-1', 'quantity' => 325000, 'qty_unit' => 'kg', 'qty_scale' => 6]);
+
+    $projection = app(SellableCatalogProjection::class);
+    expect($projection->rebuild($channel->id))->toBe(1)
+        ->and($projection->rebuildProduct($product->id, $channel->id))->toBe(1)
+        ->and($projection->find($channel->id, 'en', $product->id)?->priceMinMinor)->toBe(12500)
+        ->and($db->table('cmz_carts')->first(['id', 'state', 'version']))->toMatchArray(['id' => 'cart-1', 'state' => 'open', 'version' => 2])
+        ->and($db->table('cmz_cart_lines')->first(['quantity', 'qty_unit', 'qty_scale']))->toMatchArray(['quantity' => 325000, 'qty_unit' => 'kg', 'qty_scale' => 6]);
 });

@@ -15,8 +15,10 @@ use Commerz\Shipping\Facades\Shipping;
 use Commerz\Shipping\Methods\Data\ArchiveMethod;
 use Commerz\Shipping\Methods\Data\SetMethodRates;
 use Commerz\Shipping\Options\Internal\DatabaseShippingOptions;
+use Commerz\Shipping\Options\Contracts\ShippingZoneQuotePort;
 use Commerz\Shipping\Rates\Data\RateSpec;
 use Commerz\Shipping\Zones\Contracts\Zones;
+use Commerz\Shipping\Zones\Contracts\ShippingZoneQuotePort as ZoneShippingZoneQuotePort;
 use Commerz\Shipping\Zones\Data\ArchiveZone;
 use Commerz\Shipping\Zones\Data\ZoneMember;
 use Commerz\Testkit\Commerce;
@@ -180,6 +182,20 @@ it('refuses a parcel value in another currency than the context', function (): v
 
     expect(mtFailure(fn () => Shipping::options()->list($request)))->toBe('shipping.currency_mismatch @ parcel.value')
         ->and(mtFailure(fn () => Shipping::options()->explain($request)))->toBe('shipping.currency_mismatch @ parcel.value');
+});
+
+it('resolves both neutral zone quote ports and preserves their error contract', function (): void {
+    $request = opRequest($this->web, 'RU-MOW', postal: '101000');
+    $expected = ['courier 200.00 msk-center -', 'pickup 0.00 ru -'];
+
+    expect(app(ShippingZoneQuotePort::class))->toBeInstanceOf(DatabaseShippingOptions::class)
+        ->and(app(ZoneShippingZoneQuotePort::class))->toBeInstanceOf(DatabaseShippingOptions::class)
+        ->and(array_map(static fn (DeliveryOption $option): string => $option->methodCode.' '.$option->price->toDecimal().' '.($option->meta['zone'] ?? '').' '.($option->etaDays ?? '-'), app(ShippingZoneQuotePort::class)->quote($request)))->toBe($expected)
+        ->and(array_map(static fn (DeliveryOption $option): string => $option->methodCode.' '.$option->price->toDecimal().' '.($option->meta['zone'] ?? '').' '.($option->etaDays ?? '-'), app(ZoneShippingZoneQuotePort::class)->quote($request)))->toBe($expected);
+
+    $invalid = new DeliveryRequest(opContext($this->web), new Address('RU', 'RU-MOW'), new Parcel(800, Money::of('10.00', 'USD')));
+    expect(mtFailure(fn () => app(ShippingZoneQuotePort::class)->quote($invalid)))->toBe('shipping.currency_mismatch @ parcel.value')
+        ->and(mtFailure(fn () => app(ZoneShippingZoneQuotePort::class)->quote($invalid)))->toBe('shipping.currency_mismatch @ parcel.value');
 });
 
 it('reads the options in one query', function (): void {

@@ -23,6 +23,7 @@ use Commerz\Catalog\Products\Internal\FilterCompiler;
 use Commerz\Catalog\Products\Internal\ProductQuery;
 use Commerz\Catalog\ProductTypes\Contracts\ProductTypes;
 use Commerz\Catalog\Projection\Contracts\StorefrontProjection;
+use Commerz\Catalog\Projection\Contracts\SellableCatalogProjection;
 use Commerz\Catalog\Projection\Internal\DatabaseStorefrontProjection;
 use Commerz\Catalog\Projection\Internal\StorefrontOutboxProjector;
 use Commerz\Catalog\Variants\Contracts\Variants;
@@ -140,6 +141,7 @@ final class CatalogEngineSqliteHarness
             Listings::class,
             DatabaseStorefrontProjection::class,
             StorefrontProjection::class,
+            SellableCatalogProjection::class,
             StorefrontOutboxProjector::class,
             Catalog::class,
         ] as $service) {
