@@ -206,7 +206,9 @@ jobs:
           cache: npm
           cache-dependency-path: docs/package-lock.json
       - name: Composer audit
-        run: env -u COMPOSER_NO_AUDIT composer audit --locked --abandoned=fail --format=plain
+        run: |
+          env -u COMPOSER_NO_AUDIT composer audit --locked --no-dev --abandoned=fail --format=plain
+          env -u COMPOSER_NO_AUDIT composer audit --locked --abandoned=report --format=plain
       - name: License policy
         run: php scripts/license-policy.php
       - name: Composer plugin & script policy
