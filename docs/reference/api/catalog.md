@@ -2462,11 +2462,27 @@ final class ProductNotFound extends \Commerz\Errors\NotFound implements \Stringa
 
 | Type | Kind | Layer | Since |
 |---|---|---|---|
+| [`SellableCatalogProjection`](#type-commerz-catalog-projection-contracts-sellablecatalogprojection) | interface | api | 0.1 |
 | [`StorefrontProjection`](#type-commerz-catalog-projection-contracts-storefrontprojection) | interface | api | 0.1 |
 | [`ListStorefrontProducts`](#type-commerz-catalog-projection-data-liststorefrontproducts) | class | api | 0.1 |
 | [`StorefrontProductView`](#type-commerz-catalog-projection-data-storefrontproductview) | class | api | 0.1 |
 | [`StorefrontVariantView`](#type-commerz-catalog-projection-data-storefrontvariantview) | class | api | 0.1 |
 | [`StorefrontProductNotFound`](#type-commerz-catalog-projection-exceptions-storefrontproductnotfound) | class | api | 0.1 |
+
+### SellableCatalogProjection {#type-commerz-catalog-projection-contracts-sellablecatalogprojection}
+
+`Commerz\Catalog\Projection\Contracts\SellableCatalogProjection`
+
+Neutral storefront catalog projection used by hosts that need to rebuild read rows.
+
+```php
+interface SellableCatalogProjection extends \Commerz\Catalog\Projection\Contracts\StorefrontProjection {
+    // Rebuilds all projected products for a channel and returns rows written.
+    rebuild(\Commerz\Stores\Data\ChannelId $channel): int;
+    // Rebuilds one product, optionally limited to a channel, and returns rows written.
+    rebuildProduct(\Commerz\Catalog\Products\Data\ProductId $product, ?\Commerz\Stores\Data\ChannelId $channel = null): int;
+}
+```
 
 ### StorefrontProjection {#type-commerz-catalog-projection-contracts-storefrontprojection}
 

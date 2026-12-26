@@ -9,6 +9,7 @@ use Commerz\Identity\IdempotencyKey;
 use Commerz\Identity\SellableRef;
 use Commerz\Money\Currency;
 use Commerz\Money\Money;
+use Commerz\Operations\Fingerprint;
 use Commerz\Ports\Customers\Contracts\CustomerDirectory;
 use Commerz\Ports\Customers\Data\CustomerProfile;
 use Commerz\Ports\Promotions\Exceptions\UsageLimitReached;
@@ -29,6 +30,7 @@ use Commerz\Sales\Carts\Enums\CartState;
 use Commerz\Sales\Carts\Exceptions\CartNotFound;
 use Commerz\Sales\Carts\Exceptions\SellableNotPurchasable;
 use Commerz\Sales\Carts\Exceptions\ShippingAddressRequired;
+use Commerz\Sales\Checkout\Data\AcceptedQuoteDigest;
 use Commerz\Sales\Checkout\Data\PlaceOrder;
 use Commerz\Sales\Checkout\Exceptions\CartAlreadyPlaced;
 use Commerz\Sales\Checkout\Exceptions\CartChanged;
@@ -36,12 +38,14 @@ use Commerz\Sales\Checkout\Exceptions\CartEmpty;
 use Commerz\Sales\Checkout\Exceptions\DeliveryRequired;
 use Commerz\Sales\Checkout\Exceptions\DuplicateOrderNumber;
 use Commerz\Sales\Checkout\Exceptions\QuoteChanged;
+use Commerz\Sales\Checkout\Exceptions\QuoteCompositionChanged;
 use Commerz\Sales\Orders\Data\OrderEventView;
 use Commerz\Sales\Orders\Data\OrderLineView;
 use Commerz\Sales\Orders\Enums\FulfillmentState;
 use Commerz\Sales\Orders\Enums\OrderState;
 use Commerz\Sales\Orders\Enums\PaymentState;
 use Commerz\Sales\Orders\Events\OrderPlaced;
+use Commerz\Sales\Orders\Exceptions\OrderNotFound;
 use Commerz\Schema\TableNames;
 use Commerz\Stores\Contracts\Channels;
 use Commerz\Stores\Data\ArchiveChannel;
@@ -362,4 +366,83 @@ it('numbers the orders of a store whose prefix starts with a hyphen', function (
     slsConfig(['checkout' => ['require_delivery' => false]]);
 
     expect(slsPlace(slsCartWith(slsChannel('hy', '-'), ['fake:a' => 1]))->number)->toMatch('/\A-\d+\z/');
+});
+
+it('rejects a legacy equal total when the cart changed after quote, and keeps the 3-field fingerprint once re-quoted', function (): void {
+    $this->commerce->prices->set(SellableRef::fromString('fake:a'), Money::of('90.00', 'RUB'));
+    $cart = slsCartWith($this->web, ['fake:a' => 1]);
+    slsCarts()->selectDelivery(new SelectDelivery($cart->id, 'flat:10.00'));
+    $accepted = slsCarts()->quote($cart->id);
+    $this->commerce->prices->set(SellableRef::fromString('fake:a'), Money::of('85.00', 'RUB'));
+    slsCarts()->selectDelivery(new SelectDelivery($cart->id, 'flat:15.00'));
+    $command = new PlaceOrder($cart->id, $accepted->total, IdempotencyKey::of('legacy'));
+
+    expect(fn () => slsCheckout()->place($command))->toThrow(CartChanged::class)
+        ->and(plcCounts())->toBe(plcNothingWritten())
+        ->and($this->commerce->stock->reserved)->toBe([]);
+
+    $requoted = slsCarts()->quote($cart->id);
+    $version = slsCarts()->find($cart->id)->version;
+    $order = slsCheckout()->place($command);
+
+    expect([$accepted->lines[0]->subtotal->amountMinor, $accepted->delivery?->price->amountMinor])->toBe([9000, 1000])
+        ->and([$requoted->lines[0]->subtotal->amountMinor, $requoted->delivery?->price->amountMinor])->toBe([8500, 1500])
+        ->and([$order->lines[0]->subtotal->amountMinor, $order->delivery?->price->amountMinor])->toBe([8500, 1500])
+        ->and($order->total->amountMinor)->toBe(10000)
+        ->and(DB::table(plcTable('operation_receipts'))->sole()->fingerprint)->toBe(Fingerprint::of([
+            'cart' => $cart->id->value,
+            'version' => $version,
+            'expected_total' => [10000, 'RUB'],
+        ]))
+        ->and(slsCheckout()->place($command)->id)->toEqual($order->id)
+        ->and(plcCounts()['orders'])->toBe(1)
+        ->and($this->commerce->stock->reserved)->toHaveCount(1);
+});
+
+it('rejects equal totals with a changed goods and delivery split before any write or reserve', function (?string $key): void {
+    $this->commerce->prices->set(SellableRef::fromString('fake:a'), Money::of('90.00', 'RUB'));
+    $cart = slsCartWith($this->web, ['fake:a' => 1]);
+    slsCarts()->selectDelivery(new SelectDelivery($cart->id, 'flat:10.00'));
+    $accepted = slsCarts()->quote($cart->id);
+    $command = new PlaceOrder(
+        $cart->id, $accepted->total, $key === null ? null : IdempotencyKey::of($key),
+        expectedQuoteDigest: AcceptedQuoteDigest::fromQuote($accepted),
+    );
+
+    $this->commerce->prices->set(SellableRef::fromString('fake:a'), Money::of('85.00', 'RUB'));
+    slsCarts()->selectDelivery(new SelectDelivery($cart->id, 'flat:15.00'));
+    $prepared = slsCarts()->quote($cart->id);
+
+    expect($prepared->total)->toEqual($accepted->total)
+        ->and(fn () => slsCheckout()->place($command))->toThrow(QuoteCompositionChanged::class)
+        ->and(plcCounts())->toBe(plcNothingWritten())
+        ->and($this->commerce->stock->reserved)->toBe([])
+        ->and(slsCarts()->find($cart->id)->state)->toBe(CartState::Open);
+
+    $confirmed = new PlaceOrder($cart->id, $prepared->total, $command->idempotencyKey, expectedQuoteDigest: AcceptedQuoteDigest::fromQuote($prepared));
+    expect(slsCheckout()->place($confirmed)->total)->toEqual($accepted->total)
+        ->and($this->commerce->stock->reserved)->toHaveCount(1);
+})->with(['with key' => ['checkout'], 'without key' => [null]]);
+
+it('replays a committed digest after a lost response and refuses another confirmation on that key', function (): void {
+    $cart = slsCartWith($this->web, ['fake:a' => 1]);
+    slsCarts()->selectDelivery(new SelectDelivery($cart->id, 'flat:10.00'));
+    $quote = slsCarts()->quote($cart->id);
+    $wire = AcceptedQuoteDigest::fromQuote($quote)->value();
+    $key = IdempotencyKey::of('checkout');
+
+    slsCheckout()->place(new PlaceOrder($cart->id, $quote->total, $key, expectedQuoteDigest: AcceptedQuoteDigest::fromString($wire)));
+    $committedId = DB::table(plcTable('orders'))->sole()->id;
+    $this->commerce->prices->set(SellableRef::fromString('fake:a'), Money::of('99.00', 'RUB'));
+    $changed = AcceptedQuoteDigest::fromQuote(slsCarts()->quote($cart->id));
+    $replayed = slsCheckout()->place(new PlaceOrder($cart->id, $quote->total, $key, expectedQuoteDigest: AcceptedQuoteDigest::fromString($wire)));
+    $otherStore = app(Channels::class)->find(slsChannel('other', 'S-'))->store;
+
+    expect($replayed->id->value)->toBe($committedId)
+        ->and(fn () => slsOrders()->findByNumber($otherStore, $replayed->number))->toThrow(OrderNotFound::class)
+        ->and(fn () => slsCheckout()->place(new PlaceOrder($cart->id, $quote->total, $key, expectedQuoteDigest: $changed)))
+        ->toThrow(IdempotencyConflict::class)
+        ->and(fn () => slsCheckout()->place(new PlaceOrder($cart->id, $quote->total, $key)))->toThrow(IdempotencyConflict::class)
+        ->and($this->commerce->stock->reserved)->toHaveCount(1)
+        ->and(plcCounts())->toBe(['orders' => 1, 'order_lines' => 1, 'order_events' => 1, 'outbox' => 1, 'receipts' => 1]);
 });

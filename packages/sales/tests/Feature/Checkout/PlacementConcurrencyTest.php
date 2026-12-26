@@ -2,10 +2,19 @@
 
 declare(strict_types=1);
 
+use Commerz\Identity\CustomerRef;
 use Commerz\Identity\IdempotencyKey;
+use Commerz\Ports\Customers\Contracts\CustomerDirectory;
+use Commerz\Ports\Customers\Data\CustomerProfile;
 use Commerz\Sales\Carts\Data\CartView;
+use Commerz\Sales\Carts\Data\SelectDelivery;
+use Commerz\Sales\Carts\Data\SetCartCustomer;
+use Commerz\Sales\Carts\Data\SetCartLineQuantity;
+use Commerz\Sales\Checkout\Data\AcceptedQuoteDigest;
 use Commerz\Sales\Checkout\Data\PlaceOrder;
 use Commerz\Sales\Checkout\Exceptions\CartAlreadyPlaced;
+use Commerz\Sales\Checkout\Exceptions\CartChanged;
+use Commerz\Sales\Checkout\Exceptions\QuoteCompositionChanged;
 use Commerz\Sales\Tests\Fixtures\StaticSellables;
 use Commerz\Testkit\Concurrency;
 use Illuminate\Support\Facades\DB;
@@ -87,4 +96,66 @@ it('numbers the orders of different carts placed together apart (C3)', function 
         ->and($numbers)->toHaveCount(4)
         ->and(array_unique($numbers))->toHaveCount(4)
         ->and($numbers)->each->toMatch('/\AW-\d+\z/');
+})->group('concurrency');
+
+it('rejects parallel equal-total conversions until the new composition is accepted', function (): void {
+    StaticSellables::define(StaticSellables::item('a', '90.00'));
+    $cart = slsCartWith($this->web, ['test:a' => 1]);
+    slsCarts()->selectDelivery(new SelectDelivery($cart->id, 'flat:10.00'));
+    $accepted = slsCarts()->quote($cart->id);
+    $command = new PlaceOrder($cart->id, $accepted->total, IdempotencyKey::of('shared'), expectedQuoteDigest: AcceptedQuoteDigest::fromQuote($accepted));
+
+    StaticSellables::define(StaticSellables::item('a', '85.00'));
+    slsCarts()->selectDelivery(new SelectDelivery($cart->id, 'flat:15.00'));
+    $rejected = Concurrency::run(3, static function () use ($command): string {
+        try {
+            return slsCheckout()->place($command)->id->value;
+        } catch (QuoteCompositionChanged $e) {
+            return $e->code();
+        }
+    });
+
+    expect($rejected)->toBe(array_fill(0, 3, 'sales.quote_composition_changed'))
+        ->and(DB::table('cmz_orders')->count())->toBe(0)
+        ->and(DB::table('cmz_operation_receipts')->count())->toBe(0);
+
+    $quote = slsCarts()->quote($cart->id);
+    $confirmed = new PlaceOrder($cart->id, $quote->total, IdempotencyKey::of('new'), expectedQuoteDigest: AcceptedQuoteDigest::fromQuote($quote));
+    $orders = Concurrency::run(3, static fn (): string => slsCheckout()->place($confirmed)->id->value);
+
+    expect(array_unique($orders))->toHaveCount(1)
+        ->and(DB::table('cmz_orders')->pluck('id')->all())->toBe([$orders[0]])
+        ->and(DB::table('cmz_operation_receipts')->count())->toBe(1)
+        ->and(DB::table('cmz_outbox_messages')->where('type', 'sales.order_placed')->count())->toBe(1);
+})->group('concurrency');
+
+it('reports a concurrent line edit before a composition conflict after locking', function (): void {
+    $cart = slsCartWith($this->web, ['test:a' => 1]);
+    slsCarts()->setCustomer(new SetCartCustomer($cart->id, CustomerRef::of('crm', '1')));
+    $quote = slsCarts()->quote($cart->id);
+    $command = new PlaceOrder(
+        $cart->id, $quote->total, IdempotencyKey::of('stale'),
+        expectedQuoteDigest: AcceptedQuoteDigest::fromString('v1:'.str_repeat('0', 64)),
+    );
+
+    // This directory is read after quoting. Commit a real edit on a separate connection before the cart lock.
+    app()->instance(CustomerDirectory::class, new class($cart) implements CustomerDirectory
+    {
+        public function __construct(private readonly CartView $cart) {}
+
+        public function find(CustomerRef $customer): ?CustomerProfile
+        {
+            Assert::assertSame(0, DB::transactionLevel());
+            $edit = new SetCartLineQuantity($this->cart->id, $this->cart->lines[0]->id, 2);
+            Concurrency::run(1, static fn (): int => slsCarts()->setLineQuantity($edit)->version);
+
+            return null;
+        }
+    });
+    slsConfig([]);
+
+    expect(fn () => slsCheckout()->place($command))->toThrow(CartChanged::class)
+        ->and(slsCarts()->find($cart->id)->lines[0]->quantity)->toBe(2)
+        ->and(DB::table('cmz_orders')->count())->toBe(0)
+        ->and(DB::table('cmz_operation_receipts')->count())->toBe(0);
 })->group('concurrency');

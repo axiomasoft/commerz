@@ -826,6 +826,7 @@ final class MethodNotFound extends \Commerz\Errors\NotFound implements \Stringab
 | Type | Kind | Layer | Since |
 |---|---|---|---|
 | [`ShippingOptions`](#type-commerz-shipping-options-contracts-shippingoptions) | interface | api | 0.1 |
+| [`ShippingZoneQuotePort`](#type-commerz-shipping-options-contracts-shippingzonequoteport) | interface | api | 0.1 |
 | [`MethodVerdict`](#type-commerz-shipping-options-data-methodverdict) | class | api | 0.1 |
 | [`OptionsExplanation`](#type-commerz-shipping-options-data-optionsexplanation) | class | api | 0.1 |
 | [`DeliveryUnavailable`](#type-commerz-shipping-options-exceptions-deliveryunavailable) | class | api | 0.1 |
@@ -842,6 +843,18 @@ interface ShippingOptions {
     explain(\Commerz\Ports\Delivery\Data\DeliveryRequest $request): \Commerz\Shipping\Options\Data\OptionsExplanation;
     // The available methods, by position, then price, then code; the same list as the `DeliveryOptions` port.
     list(\Commerz\Ports\Delivery\Data\DeliveryRequest $request): array;
+}
+```
+
+### ShippingZoneQuotePort {#type-commerz-shipping-options-contracts-shippingzonequoteport}
+
+`Commerz\Shipping\Options\Contracts\ShippingZoneQuotePort`
+
+Neutral read-only port for calculating delivery options from shipping zones and rates.
+
+```php
+interface ShippingZoneQuotePort extends \Commerz\Shipping\Options\Contracts\ShippingOptions {
+    quote(\Commerz\Ports\Delivery\Data\DeliveryRequest $request): array;
 }
 ```
 
@@ -1437,6 +1450,7 @@ final readonly class ShippingSchemaSets implements \Packman\Schema\Contracts\Mig
 
 | Type | Kind | Layer | Since |
 |---|---|---|---|
+| [`ShippingZoneQuotePort`](#type-commerz-shipping-zones-contracts-shippingzonequoteport) | interface | api | 0.1 |
 | [`Zones`](#type-commerz-shipping-zones-contracts-zones) | interface | api | 0.1 |
 | [`ArchiveZone`](#type-commerz-shipping-zones-data-archivezone) | class | api | 0.1 |
 | [`CreateZone`](#type-commerz-shipping-zones-data-createzone) | class | api | 0.1 |
@@ -1452,6 +1466,16 @@ final readonly class ShippingSchemaSets implements \Packman\Schema\Contracts\Mig
 | [`ZoneChanged`](#type-commerz-shipping-zones-events-zonechanged) | class | api | 0.1 |
 | [`ZoneArchived`](#type-commerz-shipping-zones-exceptions-zonearchived) | class | api | 0.1 |
 | [`ZoneNotFound`](#type-commerz-shipping-zones-exceptions-zonenotfound) | class | api | 0.1 |
+
+### ShippingZoneQuotePort {#type-commerz-shipping-zones-contracts-shippingzonequoteport}
+
+`Commerz\Shipping\Zones\Contracts\ShippingZoneQuotePort`
+
+Compatibility home for the neutral zone quote port.
+
+```php
+interface ShippingZoneQuotePort extends \Commerz\Shipping\Options\Contracts\ShippingOptions, \Commerz\Shipping\Options\Contracts\ShippingZoneQuotePort {}
+```
 
 ### Zones {#type-commerz-shipping-zones-contracts-zones}
 

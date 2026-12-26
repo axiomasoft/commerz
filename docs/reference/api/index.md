@@ -7,13 +7,13 @@ Generated from the `php-api.json` manifests of each package (`composer api:manif
 | Package | Composer | Types |
 |---|---|---|
 | [b2b](./b2b.md) | `axiomasoft/commerz-b2b` | 109 |
-| [catalog](./catalog.md) | `axiomasoft/commerz-catalog` | 200 |
-| [core](./core.md) | `axiomasoft/commerz` | 283 |
+| [catalog](./catalog.md) | `axiomasoft/commerz-catalog` | 201 |
+| [core](./core.md) | `axiomasoft/commerz` | 287 |
 | [inventory](./inventory.md) | `axiomasoft/commerz-inventory` | 111 |
 | [pricing](./pricing.md) | `axiomasoft/commerz-pricing` | 109 |
 | [promotions](./promotions.md) | `axiomasoft/commerz-promotions` | 103 |
-| [sales](./sales.md) | `axiomasoft/commerz-sales` | 278 |
-| [shipping](./shipping.md) | `axiomasoft/commerz-shipping` | 91 |
+| [sales](./sales.md) | `axiomasoft/commerz-sales` | 290 |
+| [shipping](./shipping.md) | `axiomasoft/commerz-shipping` | 93 |
 | [stored-value](./stored-value.md) | `axiomasoft/commerz-stored-value` | 27 |
 | [subscriptions](./subscriptions.md) | `axiomasoft/commerz-subscriptions` | 33 |
 | [testkit](./testkit.md) | `axiomasoft/commerz-testkit` | 22 |

@@ -1302,6 +1302,7 @@ enum RoundingMode {
 |---|---|---|---|
 | [`CommittedEvents`](#type-commerz-operations-contracts-committedevents) | interface | api | 0.1 |
 | [`OperationReceipts`](#type-commerz-operations-contracts-operationreceipts) | interface | api | 0.1 |
+| [`SaleTermsGuard`](#type-commerz-operations-contracts-saletermsguard) | interface | api | 0.1 |
 | [`Transactions`](#type-commerz-operations-contracts-transactions) | interface | api | 0.1 |
 | [`Fingerprint`](#type-commerz-operations-fingerprint) | class | api | 0.1 |
 
@@ -1326,6 +1327,21 @@ Idempotent execution (INV-01): a keyed operation runs at most once per `(scope, 
 ```php
 interface OperationReceipts {
     once(string $scope, \Commerz\Identity\IdempotencyKey $key, string $fingerprint, callable $work, callable $encode, callable $decode): mixed;
+}
+```
+
+### SaleTermsGuard {#type-commerz-operations-contracts-saletermsguard}
+
+`Commerz\Operations\Contracts\SaleTermsGuard`
+
+Transaction-scoped advisory guard coordinating sale terms readers (quote/confirm) and writers (prices, catalog, shipping methods/points, channel status) on PostgreSQL.
+
+```php
+interface SaleTermsGuard {
+    // Acquires an exclusive transaction-scoped lock before mutating sale term sources.
+    exclusive(): void;
+    // Acquires a shared transaction-scoped lock before reading sale terms.
+    shared(): void;
 }
 ```
 
@@ -1660,6 +1676,7 @@ final readonly class PluginInspector implements \Packman\Plugins\Contracts\Regis
 | [`ResolvedAsset`](#type-commerz-ports-assets-data-resolvedasset) | class | api | 0.1 |
 | [`CustomerDirectory`](#type-commerz-ports-customers-contracts-customerdirectory) | interface | spi (implement) | 0.1 |
 | [`CustomerProfile`](#type-commerz-ports-customers-data-customerprofile) | class | api | 0.1 |
+| [`CheckedPickup`](#type-commerz-ports-delivery-contracts-checkedpickup) | interface | api | 0.1 |
 | [`DeliveryOptions`](#type-commerz-ports-delivery-contracts-deliveryoptions) | interface | api | 0.1 |
 | [`OrderRoutingRule`](#type-commerz-ports-delivery-contracts-orderroutingrule) | interface | spi (implement) | 0.1 |
 | [`PickupPointProvider`](#type-commerz-ports-delivery-contracts-pickuppointprovider) | interface | spi (implement) | 0.1 |
@@ -1677,12 +1694,14 @@ final readonly class PluginInspector implements \Packman\Plugins\Contracts\Regis
 | [`GeoPoint`](#type-commerz-ports-delivery-data-geopoint) | class | api | 0.1 |
 | [`OrderRoutingContext`](#type-commerz-ports-delivery-data-orderroutingcontext) | class | api | 0.1 |
 | [`Parcel`](#type-commerz-ports-delivery-data-parcel) | class | api | 0.1 |
+| [`PickupChoice`](#type-commerz-ports-delivery-data-pickupchoice) | class | api | 0.1 |
 | [`PickupPoint`](#type-commerz-ports-delivery-data-pickuppoint) | class | api | 0.1 |
 | [`PickupPointDestination`](#type-commerz-ports-delivery-data-pickuppointdestination) | class | api | 0.1 |
 | [`PickupPointLimits`](#type-commerz-ports-delivery-data-pickuppointlimits) | class | api | 0.1 |
 | [`PickupPointQuery`](#type-commerz-ports-delivery-data-pickuppointquery) | class | api | 0.1 |
 | [`RoutingCandidate`](#type-commerz-ports-delivery-data-routingcandidate) | class | api | 0.1 |
 | [`RoutingLocationProfile`](#type-commerz-ports-delivery-data-routinglocationprofile) | class | api | 0.1 |
+| [`SelectedPickup`](#type-commerz-ports-delivery-data-selectedpickup) | class | api | 0.1 |
 | [`DeliveryMode`](#type-commerz-ports-delivery-enums-deliverymode) | enum | api | 0.1 |
 | [`DigitalDeliveryPort`](#type-commerz-ports-digital-contracts-digitaldeliveryport) | interface | spi (implement) | 0.1 |
 | [`DigitalDeliveryGrant`](#type-commerz-ports-digital-data-digitaldeliverygrant) | class | api | 0.1 |
@@ -1821,6 +1840,18 @@ final readonly class CustomerProfile {
     public readonly \Commerz\Identity\CustomerRef $ref;
     public readonly bool $taxExempt;
     __construct(\Commerz\Identity\CustomerRef $ref, array $groups = [], ?string $email = null, ?string $name = null, bool $taxExempt = false);
+}
+```
+
+### CheckedPickup {#type-commerz-ports-delivery-contracts-checkedpickup}
+
+`Commerz\Ports\Delivery\Contracts\CheckedPickup`
+
+Resolves and validates a pickup point choice strictly by (provider, code), mode, channel method availability, and parcel limits. Provided by `axiomasoft/commerz-shipping` when installed.
+
+```php
+interface CheckedPickup {
+    resolve(\Commerz\Context\CommerceContext $context, \Commerz\Ports\Delivery\Data\PickupChoice $choice, \Commerz\Ports\Delivery\Data\Parcel $parcel): \Commerz\Ports\Delivery\Data\SelectedPickup;
 }
 ```
 
@@ -2107,6 +2138,24 @@ final readonly class Parcel {
 }
 ```
 
+### PickupChoice {#type-commerz-ports-delivery-data-pickupchoice}
+
+`Commerz\Ports\Delivery\Data\PickupChoice`
+
+A buyer's choice of pickup delivery method and point identified strictly by (provider, code).
+
+```php
+final readonly class PickupChoice {
+    public readonly string $code;
+    public readonly string $methodCode;
+    public readonly \Commerz\Ports\Delivery\Enums\DeliveryMode $mode;
+    public readonly string $provider;
+    public readonly ?string $recipientName;
+    public readonly ?string $recipientPhone;
+    __construct(string $methodCode, \Commerz\Ports\Delivery\Enums\DeliveryMode $mode, string $provider, string $code, ?string $recipientName = null, ?string $recipientPhone = null);
+}
+```
+
 ### PickupPoint {#type-commerz-ports-delivery-data-pickuppoint}
 
 `Commerz\Ports\Delivery\Data\PickupPoint`
@@ -2236,6 +2285,23 @@ final readonly class RoutingLocationProfile {
     // Whether this location satisfies every capability requirement of `$constraints`.
     satisfies(\Commerz\Ports\Delivery\Data\FulfillmentConstraints $constraints): bool;
     servesMarket(string $marketCode): bool;
+}
+```
+
+### SelectedPickup {#type-commerz-ports-delivery-data-selectedpickup}
+
+`Commerz\Ports\Delivery\Data\SelectedPickup`
+
+A validated pickup point resolution with its physical record id and authoritative point snapshot.
+
+```php
+final readonly class SelectedPickup {
+    public readonly string $methodCode;
+    public readonly \Commerz\Ports\Delivery\Enums\DeliveryMode $mode;
+    public readonly \Commerz\Ports\Delivery\Data\PickupPoint $point;
+    public readonly string $recordId;
+    __construct(string $recordId, \Commerz\Ports\Delivery\Data\PickupPoint $point, string $methodCode, \Commerz\Ports\Delivery\Enums\DeliveryMode $mode);
+    toDestination(?string $recipientName = null, ?string $recipientPhone = null): \Commerz\Ports\Delivery\Data\PickupPointDestination;
 }
 ```
 
@@ -3430,10 +3496,12 @@ The priced delivery method, before delivery adjustments and taxes.
 final readonly class DeliveryCharge {
     public readonly string $carrier;
     public readonly string $methodCode;
+    public readonly ?\Commerz\Ports\Delivery\Enums\DeliveryMode $mode;
     public readonly string $name;
+    public readonly ?\Commerz\Ports\Delivery\Data\PickupPointDestination $pickupPoint;
     public readonly \Commerz\Money\Money $price;
     public readonly bool $taxIncluded;
-    __construct(string $methodCode, string $name, string $carrier, \Commerz\Money\Money $price, bool $taxIncluded = false);
+    __construct(string $methodCode, string $name, string $carrier, \Commerz\Money\Money $price, bool $taxIncluded = false, ?\Commerz\Ports\Delivery\Enums\DeliveryMode $mode = null, ?\Commerz\Ports\Delivery\Data\PickupPointDestination $pickupPoint = null);
 }
 ```
 
@@ -3447,8 +3515,10 @@ The delivery method the buyer chose; the delivery stage prices it.
 final readonly class DeliverySelection {
     public readonly \Commerz\Ports\Delivery\Data\Address $address;
     public readonly string $methodCode;
+    public readonly ?\Commerz\Ports\Delivery\Enums\DeliveryMode $mode;
     public readonly \Commerz\Ports\Delivery\Data\Parcel $parcel;
-    __construct(string $methodCode, \Commerz\Ports\Delivery\Data\Address $address, \Commerz\Ports\Delivery\Data\Parcel $parcel);
+    public readonly ?\Commerz\Ports\Delivery\Data\PickupPointDestination $pickupPoint;
+    __construct(string $methodCode, \Commerz\Ports\Delivery\Data\Address $address, \Commerz\Ports\Delivery\Data\Parcel $parcel, ?\Commerz\Ports\Delivery\Enums\DeliveryMode $mode = null, ?\Commerz\Ports\Delivery\Data\PickupPointDestination $pickupPoint = null);
 }
 ```
 

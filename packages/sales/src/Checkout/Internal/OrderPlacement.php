@@ -15,6 +15,7 @@ use Commerz\Sales\Carts\Exceptions\CartNotFound;
 use Commerz\Sales\Carts\Exceptions\SellableNotPurchasable;
 use Commerz\Sales\Carts\Exceptions\ShippingAddressRequired;
 use Commerz\Sales\Checkout\Contracts\Checkout;
+use Commerz\Sales\Checkout\Data\AcceptedQuoteDigest;
 use Commerz\Sales\Checkout\Data\PlacedOrderGroup;
 use Commerz\Sales\Checkout\Data\PlaceOrder;
 use Commerz\Sales\Checkout\Exceptions\CartAlreadyPlaced;
@@ -22,6 +23,7 @@ use Commerz\Sales\Checkout\Exceptions\CartChanged;
 use Commerz\Sales\Checkout\Exceptions\CartEmpty;
 use Commerz\Sales\Checkout\Exceptions\DeliveryRequired;
 use Commerz\Sales\Checkout\Exceptions\QuoteChanged;
+use Commerz\Sales\Checkout\Exceptions\QuoteCompositionChanged;
 use Commerz\Sales\Common\Internal\CartQuoter;
 use Commerz\Sales\Common\Internal\CartRow;
 use Commerz\Sales\Common\Internal\CartRows;
@@ -106,7 +108,7 @@ final readonly class OrderPlacement implements Checkout
             if ($cart->version !== $prepared->version) {
                 throw new CartChanged($cart->id, $prepared->version, $cart->version);
             }
-            if ($cart->lastQuotedVersion !== null && $cart->lastQuotedVersion !== $cart->version) {
+            if ($command->expectedQuoteDigest === null && $cart->lastQuotedVersion !== null && $cart->lastQuotedVersion !== $cart->version) {
                 throw new CartChanged($cart->id, $cart->lastQuotedVersion, $cart->version);
             }
 
@@ -114,7 +116,11 @@ final readonly class OrderPlacement implements Checkout
             $freshQuote = $this->quoter->quoteCart($cart, $at)->quote;
             $this->assertQuoteAcceptable($command, $cart, $freshQuote);
 
-            if ($cart->lastQuotedTermsHash !== null && $cart->lastQuotedTermsHash !== TermsV1::hashForQuote($cart, $freshQuote)) {
+            if ($command->expectedQuoteDigest !== null) {
+                if (AcceptedQuoteDigest::fromQuote($freshQuote)->value() !== $command->expectedQuoteDigest->value()) {
+                    throw new QuoteCompositionChanged;
+                }
+            } elseif ($cart->lastQuotedTermsHash !== null && $cart->lastQuotedTermsHash !== TermsV1::hashForQuote($cart, $freshQuote)) {
                 throw new QuoteChanged($command->expectedTotal, $freshQuote->total);
             }
 
@@ -140,11 +146,16 @@ final readonly class OrderPlacement implements Checkout
                 return $work();
             }
 
-            return $this->receipts->once($scope, $command->idempotencyKey, Fingerprint::of([
+            $request = [
                 'cart' => $prepared->id,
                 'version' => $prepared->version,
                 'expected_total' => [$command->expectedTotal->amountMinor, $command->expectedTotal->currency->code],
-            ]), $work, $encode, $decode);
+            ];
+            if ($command->expectedQuoteDigest !== null) {
+                $request['expected_quote_digest'] = $command->expectedQuoteDigest->value();
+            }
+
+            return $this->receipts->once($scope, $command->idempotencyKey, Fingerprint::of($request), $work, $encode, $decode);
         }, lockTimeoutMs: 3000);
     }
 

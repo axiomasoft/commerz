@@ -2826,6 +2826,74 @@
             "enum_backing": null,
             "enum_cases": []
         },
+        "Commerz\\Sales\\Checkout\\Data\\AcceptedQuoteDigest": {
+            "kind": "class",
+            "layer": "api",
+            "since": "0.1",
+            "final": true,
+            "readonly": true,
+            "abstract": false,
+            "extends": [],
+            "implements": [],
+            "uses": [],
+            "doc": [],
+            "methods": {
+                "fromQuote": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "quote",
+                            "type": "Commerz\\Quotes\\Data\\QuoteResult",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "self",
+                    "doc": []
+                },
+                "fromString": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "wire",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "self",
+                    "doc": []
+                },
+                "value": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                }
+            },
+            "properties": {},
+            "constants": [],
+            "enum_backing": null,
+            "enum_cases": []
+        },
         "Commerz\\Sales\\Checkout\\Data\\CheckoutGroupAllocationView": {
             "kind": "class",
             "layer": "api",
@@ -3259,6 +3327,15 @@
                         {
                             "name": "actor",
                             "type": "?Commerz\\Identity\\ActorRef",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 1
+                        },
+                        {
+                            "name": "expectedQuoteDigest",
+                            "type": "?Commerz\\Sales\\Checkout\\Data\\AcceptedQuoteDigest",
                             "by_reference": false,
                             "variadic": false,
                             "optional": true,
@@ -4190,6 +4267,66 @@
             "enum_backing": null,
             "enum_cases": []
         },
+        "Commerz\\Sales\\Checkout\\Exceptions\\QuoteCompositionChanged": {
+            "kind": "class",
+            "layer": "api",
+            "since": "0.1",
+            "final": true,
+            "readonly": false,
+            "abstract": false,
+            "extends": [
+                "Commerz\\Errors\\CommerzException"
+            ],
+            "implements": [],
+            "uses": [],
+            "doc": [],
+            "methods": {
+                "__construct": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": null,
+                    "doc": []
+                },
+                "code": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "context": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "errorDescriptor": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "Packman\\Errors\\Data\\ErrorDescriptor",
+                    "doc": []
+                }
+            },
+            "properties": {},
+            "constants": [],
+            "enum_backing": null,
+            "enum_cases": []
+        },
         "Commerz\\Sales\\Common\\Data\\LineQuantity": {
             "kind": "class",
             "layer": "api",
@@ -4963,6 +5100,10 @@
                 {
                     "name": "QuoteChanged",
                     "value": "'sales.quote_changed'"
+                },
+                {
+                    "name": "QuoteCompositionChanged",
+                    "value": "'sales.quote_composition_changed'"
                 },
                 {
                     "name": "RefundExceedsBalance",

@@ -33,6 +33,8 @@ final readonly class Sales {
     __construct(\Illuminate\Contracts\Container\Container $container);
     carts(): \Commerz\Sales\Carts\Contracts\Carts;
     checkout(): \Commerz\Sales\Checkout\Contracts\Checkout;
+    conditionalCartChanges(): \Commerz\Sales\Carts\Contracts\ConditionalCartChanges;
+    confirmedCheckout(): \Commerz\Sales\Checkout\Contracts\ConfirmedCheckout;
     exchanges(): \Commerz\Sales\Exchanges\Contracts\Exchanges;
     fulfillmentOrders(): \Commerz\Sales\Fulfillments\Contracts\FulfillmentOrders;
     fulfillments(): \Commerz\Sales\Fulfillments\Contracts\Fulfillments;
@@ -61,11 +63,14 @@ final class SalesServiceProvider extends \Commerz\Laravel\CommerzPluginServicePr
 | Type | Kind | Layer | Since |
 |---|---|---|---|
 | [`Carts`](#type-commerz-sales-carts-contracts-carts) | interface | api | 0.1 |
+| [`ConditionalCartChanges`](#type-commerz-sales-carts-contracts-conditionalcartchanges) | interface | api | 0.1 |
 | [`AddCartLine`](#type-commerz-sales-carts-data-addcartline) | class | api | 0.1 |
 | [`CartDeliveryGroup`](#type-commerz-sales-carts-data-cartdeliverygroup) | class | api | 0.1 |
 | [`CartId`](#type-commerz-sales-carts-data-cartid) | class | api | 0.1 |
 | [`CartLineView`](#type-commerz-sales-carts-data-cartlineview) | class | api | 0.1 |
 | [`CartView`](#type-commerz-sales-carts-data-cartview) | class | api | 0.1 |
+| [`ChangePickup`](#type-commerz-sales-carts-data-changepickup) | class | api | 0.1 |
+| [`ChangeQuantity`](#type-commerz-sales-carts-data-changequantity) | class | api | 0.1 |
 | [`ClearDelivery`](#type-commerz-sales-carts-data-cleardelivery) | class | api | 0.1 |
 | [`ClearGroupDelivery`](#type-commerz-sales-carts-data-cleargroupdelivery) | class | api | 0.1 |
 | [`CreateCart`](#type-commerz-sales-carts-data-createcart) | class | api | 0.1 |
@@ -128,18 +133,33 @@ interface Carts {
 }
 ```
 
+### ConditionalCartChanges {#type-commerz-sales-carts-contracts-conditionalcartchanges}
+
+`Commerz\Sales\Carts\Contracts\ConditionalCartChanges`
+
+Optimistic-concurrency cart mutations guarded by `CartRows::lockOpen` and expected cart version.
+
+```php
+interface ConditionalCartChanges {
+    pickup(\Commerz\Sales\Carts\Data\ChangePickup $change): \Commerz\Sales\Carts\Data\CartView;
+    quantity(\Commerz\Sales\Carts\Data\ChangeQuantity $change): \Commerz\Sales\Carts\Data\CartView;
+}
+```
+
 ### AddCartLine {#type-commerz-sales-carts-data-addcartline}
 
 `Commerz\Sales\Carts\Data\AddCartLine`
 
-Adds `$quantity` of a sellable; a cart has one line per sellable, so an existing line grows.
+Quantity is an integer in 10^(-qtyScale) units. Repeated adds must use the same unit and scale.
 
 ```php
 final readonly class AddCartLine {
     public readonly \Commerz\Sales\Carts\Data\CartId $cart;
+    public readonly int $qtyScale;
+    public readonly string $qtyUnit;
     public readonly int $quantity;
     public readonly \Commerz\Identity\SellableRef $sellable;
-    __construct(\Commerz\Sales\Carts\Data\CartId $cart, \Commerz\Identity\SellableRef $sellable, int $quantity);
+    __construct(\Commerz\Sales\Carts\Data\CartId $cart, \Commerz\Identity\SellableRef $sellable, int $quantity, string $qtyUnit = 'each', int $qtyScale = 0);
 }
 ```
 
@@ -177,10 +197,14 @@ final readonly class CartId extends \Commerz\Identity\EntityId implements \Strin
 ```php
 final readonly class CartLineView {
     public readonly string $id;
+    public readonly int $qtyScale;
+    public readonly string $qtyUnit;
     public readonly int $quantity;
     public readonly \Commerz\Identity\SellableRef $sellable;
     public readonly ?\Commerz\Identity\SellerRef $sellerRef;
-    __construct(string $id, \Commerz\Identity\SellableRef $sellable, int $quantity, ?\Commerz\Identity\SellerRef $sellerRef = null);
+    __construct(string $id, \Commerz\Identity\SellableRef $sellable, int $quantity, ?\Commerz\Identity\SellerRef $sellerRef = null, string $qtyUnit = 'each', int $qtyScale = 0);
+    // Exact millionths of qtyUnit, encoded as a decimal string for transport.
+    qtyMicro(): string;
 }
 ```
 
@@ -210,6 +234,37 @@ final readonly class CartView {
     public readonly \DateTimeImmutable $updatedAt;
     public readonly int $version;
     __construct(\Commerz\Sales\Carts\Data\CartId $id, \Commerz\Sales\Carts\Enums\CartKind $kind, \Commerz\Sales\Carts\Enums\CartState $state, \Commerz\Stores\Data\ChannelId $channel, \Commerz\Money\Currency $currency, string $locale, ?\Commerz\Identity\CustomerRef $customer, array $customerGroups, array $lines, array $codes, ?\Commerz\Ports\Delivery\Data\Address $shippingAddress, ?\Commerz\Ports\Delivery\Data\Address $billingAddress, ?string $deliveryMethod, int $version, ?\Commerz\Identity\ActorRef $createdBy, \DateTimeImmutable $createdAt, \DateTimeImmutable $updatedAt, ?\Commerz\Ports\Delivery\Data\PickupPointDestination $pickupPoint = null, array $deliveryGroups = []);
+}
+```
+
+### ChangePickup {#type-commerz-sales-carts-data-changepickup}
+
+`Commerz\Sales\Carts\Data\ChangePickup`
+
+Selects a validated pickup method and point in a single version-checked mutation.
+
+```php
+final readonly class ChangePickup {
+    public readonly \Commerz\Sales\Carts\Data\CartId $cart;
+    public readonly \Commerz\Ports\Delivery\Data\PickupChoice $choice;
+    public readonly int $expectedVersion;
+    __construct(\Commerz\Sales\Carts\Data\CartId $cart, int $expectedVersion, \Commerz\Ports\Delivery\Data\PickupChoice $choice);
+}
+```
+
+### ChangeQuantity {#type-commerz-sales-carts-data-changequantity}
+
+`Commerz\Sales\Carts\Data\ChangeQuantity`
+
+Sets the absolute quantity of a sellable in an open cart only if the cart matches `$expectedVersion`.
+
+```php
+final readonly class ChangeQuantity {
+    public readonly \Commerz\Sales\Carts\Data\CartId $cart;
+    public readonly int $expectedVersion;
+    public readonly int $quantity;
+    public readonly \Commerz\Identity\SellableRef $sellable;
+    __construct(\Commerz\Sales\Carts\Data\CartId $cart, int $expectedVersion, \Commerz\Identity\SellableRef $sellable, int $quantity);
 }
 ```
 
@@ -555,17 +610,39 @@ final class TooManyCartLines extends \Commerz\Errors\InvalidCommand implements \
 
 | Type | Kind | Layer | Since |
 |---|---|---|---|
+| [`BeforeCheckout`](#type-commerz-sales-checkout-beforecheckout) | class | api | 0.1 |
 | [`Checkout`](#type-commerz-sales-checkout-contracts-checkout) | interface | api | 0.1 |
+| [`ConfirmedCheckout`](#type-commerz-sales-checkout-contracts-confirmedcheckout) | interface | api | 0.1 |
 | [`OrderSplitterPort`](#type-commerz-sales-checkout-contracts-ordersplitterport) | interface | spi (implement) | 0.1 |
+| [`AcceptedOffer`](#type-commerz-sales-checkout-data-acceptedoffer) | class | api | 0.1 |
+| [`AcceptedQuoteDigest`](#type-commerz-sales-checkout-data-acceptedquotedigest) | class | api | 0.1 |
 | [`CheckoutGroupAllocationView`](#type-commerz-sales-checkout-data-checkoutgroupallocationview) | class | api | 0.1 |
+| [`ConfirmOffer`](#type-commerz-sales-checkout-data-confirmoffer) | class | api | 0.1 |
+| [`OfferView`](#type-commerz-sales-checkout-data-offerview) | class | api | 0.1 |
 | [`PlaceOrder`](#type-commerz-sales-checkout-data-placeorder) | class | api | 0.1 |
 | [`PlacedOrderGroup`](#type-commerz-sales-checkout-data-placedordergroup) | class | api | 0.1 |
+| [`PlacementReceipt`](#type-commerz-sales-checkout-data-placementreceipt) | class | api | 0.1 |
+| [`QuoteOffer`](#type-commerz-sales-checkout-data-quoteoffer) | class | api | 0.1 |
 | [`CartAlreadyPlaced`](#type-commerz-sales-checkout-exceptions-cartalreadyplaced) | class | api | 0.1 |
 | [`CartChanged`](#type-commerz-sales-checkout-exceptions-cartchanged) | class | api | 0.1 |
 | [`CartEmpty`](#type-commerz-sales-checkout-exceptions-cartempty) | class | api | 0.1 |
 | [`DeliveryRequired`](#type-commerz-sales-checkout-exceptions-deliveryrequired) | class | api | 0.1 |
 | [`DuplicateOrderNumber`](#type-commerz-sales-checkout-exceptions-duplicateordernumber) | class | api | 0.1 |
 | [`QuoteChanged`](#type-commerz-sales-checkout-exceptions-quotechanged) | class | api | 0.1 |
+| [`QuoteCompositionChanged`](#type-commerz-sales-checkout-exceptions-quotecompositionchanged) | class | api | 0.1 |
+
+### BeforeCheckout {#type-commerz-sales-checkout-beforecheckout}
+
+`Commerz\Sales\Checkout\BeforeCheckout`
+
+An external checkout can take the cart here without placing or converting it locally.
+
+```php
+final readonly class BeforeCheckout {
+    __construct(\Commerz\Sales\Carts\Contracts\Carts $carts);
+    dispatch(\Commerz\Sales\Carts\Data\CartId $id, callable $delegate): mixed;
+}
+```
 
 ### Checkout {#type-commerz-sales-checkout-contracts-checkout}
 
@@ -582,6 +659,21 @@ interface Checkout {
 }
 ```
 
+### ConfirmedCheckout {#type-commerz-sales-checkout-contracts-confirmedcheckout}
+
+`Commerz\Sales\Checkout\Contracts\ConfirmedCheckout`
+
+Confirmed checkout protocol (C7 / T14): persists a canonical terms snapshot on quote, verifies full terms hash, execution refs, version, and expiry inside a PostgreSQL transaction before reserving stock and placing the order, and returns an immutable placement receipt.
+
+```php
+interface ConfirmedCheckout {
+    // Returns the accepted offer snapshot for an order, or null for legacy orders without an offer record.
+    acceptedForOrder(\Commerz\Sales\Orders\Data\OrderId $id): ?\Commerz\Sales\Checkout\Data\AcceptedOffer;
+    confirm(\Commerz\Sales\Checkout\Data\ConfirmOffer $input): \Commerz\Sales\Checkout\Data\PlacementReceipt;
+    quote(\Commerz\Sales\Checkout\Data\QuoteOffer $query): \Commerz\Sales\Checkout\Data\OfferView;
+}
+```
+
 ### OrderSplitterPort {#type-commerz-sales-checkout-contracts-ordersplitterport}
 
 `Commerz\Sales\Checkout\Contracts\OrderSplitterPort`
@@ -592,6 +684,42 @@ Extension seam for splitting a master checkout quote into seller sub-order line-
 interface OrderSplitterPort {
     // Partitions the quoted lines into one or more non-empty lists of line ids.
     split(\Commerz\Quotes\Data\QuoteResult $quote): array;
+}
+```
+
+### AcceptedOffer {#type-commerz-sales-checkout-data-acceptedoffer}
+
+`Commerz\Sales\Checkout\Data\AcceptedOffer`
+
+Immutable accepted offer snapshot linked to a placed order (excludes private execution_refs).
+
+```php
+final readonly class AcceptedOffer {
+    public readonly \DateTimeImmutable $acceptedAt;
+    public readonly \Commerz\Sales\Carts\Data\CartId $cart;
+    public readonly int $cartVersion;
+    public readonly \DateTimeImmutable $issuedAt;
+    public readonly string $offerId;
+    public readonly \Commerz\Sales\Orders\Data\OrderId $orderId;
+    public readonly array $terms;
+    public readonly string $termsHash;
+    public readonly string $termsVersion;
+    public readonly \Commerz\Money\Money $total;
+    __construct(string $offerId, \Commerz\Sales\Orders\Data\OrderId $orderId, \Commerz\Sales\Carts\Data\CartId $cart, int $cartVersion, string $termsVersion, array $terms, string $termsHash, \Commerz\Money\Money $total, \DateTimeImmutable $issuedAt, \DateTimeImmutable $acceptedAt);
+}
+```
+
+### AcceptedQuoteDigest {#type-commerz-sales-checkout-data-acceptedquotedigest}
+
+`Commerz\Sales\Checkout\Data\AcceptedQuoteDigest`
+
+The agreed financial terms of a displayed quote. Persist this with the trusted server-side snapshot.
+
+```php
+final readonly class AcceptedQuoteDigest {
+    static fromQuote(\Commerz\Quotes\Data\QuoteResult $quote): self;
+    static fromString(string $wire): self;
+    value(): string;
 }
 ```
 
@@ -615,19 +743,67 @@ final readonly class CheckoutGroupAllocationView {
 }
 ```
 
+### ConfirmOffer {#type-commerz-sales-checkout-data-confirmoffer}
+
+`Commerz\Sales\Checkout\Data\ConfirmOffer`
+
+Confirms a previously quoted offer inside a single PostgreSQL transaction (C7 / T1 -&gt; T2).
+
+```php
+final readonly class ConfirmOffer {
+    public readonly ?\Commerz\Identity\ActorRef $actor;
+    public readonly array $aliases;
+    public readonly \Commerz\Sales\Carts\Data\CartId $cart;
+    public readonly int $cartVersion;
+    public readonly \Commerz\Money\Money $expectedTotal;
+    public readonly \Commerz\Identity\IdempotencyKey $idempotencyKey;
+    public readonly string $offerId;
+    public readonly string $rulesVersion;
+    public readonly string $saleTermsVersion;
+    public readonly string $scopeRef;
+    public readonly ?string $sellerRef;
+    public readonly string $subjectRef;
+    public readonly string $termsHash;
+    public readonly bool $testMode;
+    __construct(\Commerz\Sales\Carts\Data\CartId $cart, string $offerId, int $cartVersion, string $termsHash, \Commerz\Money\Money $expectedTotal, \Commerz\Identity\IdempotencyKey $idempotencyKey, string $scopeRef, string $subjectRef, bool $testMode = false, ?\Commerz\Identity\ActorRef $actor = null, array $aliases = [], ?string $sellerRef = null, string $saleTermsVersion = '1', string $rulesVersion = '1');
+}
+```
+
+### OfferView {#type-commerz-sales-checkout-data-offerview}
+
+`Commerz\Sales\Checkout\Data\OfferView`
+
+A persisted offer presented to the buyer for explicit confirmation (C7 / T0).
+
+```php
+final readonly class OfferView {
+    public readonly \Commerz\Sales\Carts\Data\CartId $cart;
+    public readonly int $cartVersion;
+    public readonly \DateTimeImmutable $expiresAt;
+    public readonly \DateTimeImmutable $issuedAt;
+    public readonly string $offerId;
+    public readonly array $terms;
+    public readonly string $termsHash;
+    public readonly string $termsVersion;
+    public readonly \Commerz\Money\Money $total;
+    __construct(string $offerId, \Commerz\Sales\Carts\Data\CartId $cart, int $cartVersion, string $termsVersion, array $terms, string $termsHash, \Commerz\Money\Money $total, \DateTimeImmutable $issuedAt, \DateTimeImmutable $expiresAt);
+}
+```
+
 ### PlaceOrder {#type-commerz-sales-checkout-data-placeorder}
 
 `Commerz\Sales\Checkout\Data\PlaceOrder`
 
-Places the cart as an order. `$expectedTotal` is the total the buyer accepted (`Carts::quote`); the order is placed only at that total. With an idempotency key a repeated request returns the same order.
+Places the cart as an order. `$expectedTotal` is the total the buyer accepted (`Carts::quote`); the order is placed only at that total. Pass the digest of the displayed quote to require its composition as well. With an idempotency key a repeated request returns the same order.
 
 ```php
 final readonly class PlaceOrder {
     public readonly ?\Commerz\Identity\ActorRef $actor;
     public readonly \Commerz\Sales\Carts\Data\CartId $cart;
+    public readonly ?\Commerz\Sales\Checkout\Data\AcceptedQuoteDigest $expectedQuoteDigest;
     public readonly \Commerz\Money\Money $expectedTotal;
     public readonly ?\Commerz\Identity\IdempotencyKey $idempotencyKey;
-    __construct(\Commerz\Sales\Carts\Data\CartId $cart, \Commerz\Money\Money $expectedTotal, ?\Commerz\Identity\IdempotencyKey $idempotencyKey = null, ?\Commerz\Identity\ActorRef $actor = null);
+    __construct(\Commerz\Sales\Carts\Data\CartId $cart, \Commerz\Money\Money $expectedTotal, ?\Commerz\Identity\IdempotencyKey $idempotencyKey = null, ?\Commerz\Identity\ActorRef $actor = null, ?\Commerz\Sales\Checkout\Data\AcceptedQuoteDigest $expectedQuoteDigest = null);
 }
 ```
 
@@ -644,6 +820,58 @@ final readonly class PlacedOrderGroup {
     public readonly array $orders;
     public readonly \Commerz\Money\Money $total;
     __construct(string $groupId, \Commerz\Sales\Carts\Data\CartId $cartId, \Commerz\Money\Currency $currency, \Commerz\Money\Money $total, array $orders, array $allocations);
+}
+```
+
+### PlacementReceipt {#type-commerz-sales-checkout-data-placementreceipt}
+
+`Commerz\Sales\Checkout\Data\PlacementReceipt`
+
+Immutable outcome of `ConfirmedCheckout::confirm()` persisted in `cmz_operation_receipts`.
+
+```php
+final readonly class PlacementReceipt {
+    const STATUS_PLACED = 'placed';
+    const STATUS_REJECTED = 'rejected';
+    public readonly ?\DateTimeImmutable $acceptedAt;
+    public readonly int $cartVersion;
+    public readonly ?int $convertedCartVersion;
+    public readonly ?string $eventId;
+    public readonly string $offerId;
+    public readonly ?\Commerz\Sales\Orders\Data\OrderId $orderId;
+    public readonly ?string $orderNumber;
+    public readonly ?string $rejectionCode;
+    public readonly ?string $rejectionMessage;
+    public readonly bool $replayed;
+    public readonly string $status;
+    public readonly string $termsHash;
+    public readonly bool $testMode;
+    public readonly ?\Commerz\Money\Money $total;
+    __construct(string $status, ?\Commerz\Sales\Orders\Data\OrderId $orderId, ?string $orderNumber, string $offerId, int $cartVersion, ?int $convertedCartVersion, string $termsHash, ?\Commerz\Money\Money $total, ?string $eventId, ?\DateTimeImmutable $acceptedAt, ?string $rejectionCode = null, ?string $rejectionMessage = null, bool $replayed = false, bool $testMode = false);
+    asReplayed(): self;
+    isPlaced(): bool;
+}
+```
+
+### QuoteOffer {#type-commerz-sales-checkout-data-quoteoffer}
+
+`Commerz\Sales\Checkout\Data\QuoteOffer`
+
+Requests a persisted confirmation offer snapshot for an open cart at an expected version.
+
+```php
+final readonly class QuoteOffer {
+    public readonly array $aliases;
+    public readonly \Commerz\Sales\Carts\Data\CartId $cart;
+    public readonly int $expectedVersion;
+    public readonly string $rulesVersion;
+    public readonly string $saleTermsVersion;
+    public readonly string $scopeRef;
+    public readonly ?string $sellerRef;
+    public readonly string $subjectRef;
+    public readonly bool $testMode;
+    public readonly int $ttlSeconds;
+    __construct(\Commerz\Sales\Carts\Data\CartId $cart, int $expectedVersion, string $scopeRef, string $subjectRef, bool $testMode = false, int $ttlSeconds = 900, array $aliases = [], ?string $sellerRef = null, string $saleTermsVersion = '1', string $rulesVersion = '1');
 }
 ```
 
@@ -748,6 +976,19 @@ final class QuoteChanged extends \Commerz\Errors\CommerzException implements \St
     public readonly \Commerz\Money\Money $expected;
     __construct(\Commerz\Money\Money $expected, \Commerz\Money\Money $actual);
     category(): \Packman\Errors\Enums\ErrorCategory;
+    code(): string;
+    context(): array;
+    errorDescriptor(): \Packman\Errors\Data\ErrorDescriptor;
+}
+```
+
+### QuoteCompositionChanged {#type-commerz-sales-checkout-exceptions-quotecompositionchanged}
+
+`Commerz\Sales\Checkout\Exceptions\QuoteCompositionChanged`
+
+```php
+final class QuoteCompositionChanged extends \Commerz\Errors\CommerzException implements \Stringable, \Throwable {
+    __construct();
     code(): string;
     context(): array;
     errorDescriptor(): \Packman\Errors\Data\ErrorDescriptor;
@@ -949,6 +1190,7 @@ enum SalesErrorCode implements \Packman\Errors\Contracts\ErrorCode {
     case PaymentSessionNotFound = 'sales.payment_session_not_found';
     case QuantityExceedsOutstanding = 'sales.quantity_exceeds_outstanding';
     case QuoteChanged = 'sales.quote_changed';
+    case QuoteCompositionChanged = 'sales.quote_composition_changed';
     case RefundExceedsBalance = 'sales.refund_exceeds_balance';
     case RefundInProgress = 'sales.refund_in_progress';
     case RefundNotFound = 'sales.refund_not_found';

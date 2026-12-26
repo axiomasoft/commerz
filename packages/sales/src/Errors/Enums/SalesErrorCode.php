@@ -74,6 +74,7 @@ enum SalesErrorCode: string implements ErrorCode
     case PaymentSessionNotFound = 'sales.payment_session_not_found';
     case QuantityExceedsOutstanding = 'sales.quantity_exceeds_outstanding';
     case QuoteChanged = 'sales.quote_changed';
+    case QuoteCompositionChanged = 'sales.quote_composition_changed';
     case RefundExceedsBalance = 'sales.refund_exceeds_balance';
     case RefundInProgress = 'sales.refund_in_progress';
     case RefundNotFound = 'sales.refund_not_found';

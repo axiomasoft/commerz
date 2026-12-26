@@ -86,6 +86,7 @@ final readonly class SalesProblemDefinitions implements ProblemDefinitionProvide
             $this->define(SalesErrorCode::PaymentSessionNotFound, 404, 'Payment Session Not Found', ErrorCategory::NotFound, ['entity', 'id']),
             $this->define(SalesErrorCode::QuantityExceedsOutstanding, 409, 'Quantity Exceeds Outstanding', ErrorCategory::Conflict, ['line', 'requested', 'available']),
             $this->define(SalesErrorCode::QuoteChanged, 409, 'Quote Changed Before Checkout', ErrorCategory::Conflict, ['expected_minor', 'expected_currency', 'actual_minor', 'actual_currency']),
+            $this->define(SalesErrorCode::QuoteCompositionChanged, 409, 'Quote Composition Changed Before Checkout', ErrorCategory::Conflict),
             $this->define(SalesErrorCode::RefundExceedsBalance, 409, 'Refund Exceeds Payment Balance', ErrorCategory::Conflict, ['order', 'requested_minor', 'refundable_minor', 'currency']),
             $this->define(SalesErrorCode::RefundInProgress, 409, 'Refund Issuance In Progress', ErrorCategory::Conflict, ['refund']),
             $this->define(SalesErrorCode::RefundNotFound, 404, 'Refund Not Found', ErrorCategory::NotFound, ['entity', 'id']),
