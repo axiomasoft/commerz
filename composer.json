@@ -95,7 +95,8 @@
             "Commerz\\StoredValue\\Tests\\": "packages/stored-value/tests/",
             "Commerz\\Subscriptions\\Tests\\": "packages/subscriptions/tests/",
             "Commerz\\Arch\\": "tests/Arch/Support/",
-            "Commerz\\EndToEnd\\": "tests/EndToEnd/"
+            "Commerz\\EndToEnd\\": "tests/EndToEnd/",
+            "Commerz\\Bench\\": "bench/src/"
         }
     },
     "scripts": {
@@ -114,7 +115,10 @@
         "ai:sync": "@php vendor/bin/packman ai:sync --dry-run",
         "api:manifest": "@php scripts/generate-api-manifest.php",
         "api:check": "@php scripts/generate-api-manifest.php --check",
-        "docs:reference": "@php scripts/generate-api-reference.php"
+        "docs:reference": "@php scripts/generate-api-reference.php",
+        "bench:smoke": "@php -d opcache.enable_cli=1 bench/bin/run.php --tier=smoke --driver=pgsql --explain",
+        "bench:load": "@php -d opcache.enable_cli=1 bench/bin/run.php --tier=mini --driver=pgsql --explain",
+        "bench:million": "@php -d opcache.enable_cli=1 -d memory_limit=1G bench/bin/run.php --tier=million --driver=pgsql --explain"
     },
     "config": {
         "sort-packages": true,

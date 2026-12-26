@@ -1,0 +1,14 @@
+{
+    "schema": "urn:commerz:bench:profiles:1",
+    "note": "Ordered catalog of Commerz scale and load benchmark profiles; bench/bin/run.php --profile=all runs them in this order.",
+    "profiles": [
+        {"id": "catalog-browse", "class": "Commerz\\Bench\\Profiles\\CatalogBrowseProfile", "primary_op": "products_page_deep"},
+        {"id": "catalog-search-facets", "class": "Commerz\\Bench\\Profiles\\CatalogSearchFacetsProfile", "primary_op": "search_term_facets"},
+        {"id": "storefront-projection", "class": "Commerz\\Bench\\Profiles\\StorefrontProjectionProfile", "primary_op": "find_by_handle"},
+        {"id": "pricing-resolution", "class": "Commerz\\Bench\\Profiles\\PricingResolutionProfile", "primary_op": "resolve_many_50"},
+        {"id": "inventory-availability", "class": "Commerz\\Bench\\Profiles\\InventoryAvailabilityProfile", "primary_op": "availability_50"},
+        {"id": "checkout-concurrent", "class": "Commerz\\Bench\\Profiles\\CheckoutConcurrentProfile", "primary_op": "place_order"},
+        {"id": "catalog-bulk-ingest", "class": "Commerz\\Bench\\Profiles\\CatalogBulkIngestProfile", "primary_op": "upsert_variants_batch"},
+        {"id": "outbox-relay", "class": "Commerz\\Bench\\Profiles\\OutboxRelayProfile", "primary_op": "relay_batch"}
+    ]
+}

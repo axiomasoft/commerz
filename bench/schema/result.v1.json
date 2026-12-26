@@ -1,0 +1,95 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:commerz:bench:result:1",
+    "title": "Commerz Benchmark Result v1",
+    "type": "object",
+    "required": ["schema", "tier", "driver", "environment", "dataset", "operations", "explain_checks", "correctness_checks", "errors"],
+    "properties": {
+        "schema": {"const": "urn:commerz:bench:result:1"},
+        "generated_at": {"type": "string"},
+        "tier": {"enum": ["smoke", "mini", "ci", "million"]},
+        "driver": {"enum": ["pgsql", "sqlite"]},
+        "environment": {
+            "type": "object",
+            "required": ["host_id", "php_version", "opcache_cli", "db_version", "os", "cpus"],
+            "properties": {
+                "host_id": {"type": "string"},
+                "php_version": {"type": "string"},
+                "opcache_cli": {"type": "boolean"},
+                "db_version": {"type": "string"},
+                "os": {"type": "string"},
+                "cpus": {"type": "integer", "minimum": 1}
+            }
+        },
+        "dataset": {
+            "type": "object",
+            "properties": {
+                "products": {"type": "integer"},
+                "variants": {"type": "integer"},
+                "listings": {"type": "integer"},
+                "attribute_index": {"type": "integer"},
+                "storefront_products": {"type": "integer"},
+                "prices": {"type": "integer"},
+                "stock_items": {"type": "integer"},
+                "stock_levels": {"type": "integer"},
+                "categories": {"type": "integer"},
+                "seed_seconds": {"type": "number"}
+            }
+        },
+        "operations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["profile", "operation", "iterations", "workers", "p50_ms", "p95_ms", "p99_ms", "ops_per_sec", "sql_per_op", "peak_rss_mib", "errors", "stable"],
+                "properties": {
+                    "profile": {"type": "string"},
+                    "operation": {"type": "string"},
+                    "iterations": {"type": "integer"},
+                    "workers": {"type": "integer"},
+                    "p50_ms": {"type": "number"},
+                    "p95_ms": {"type": "number"},
+                    "p99_ms": {"type": "number"},
+                    "mean_ms": {"type": "number"},
+                    "ops_per_sec": {"type": "number"},
+                    "sql_per_op": {"type": "number"},
+                    "peak_rss_mib": {"type": "number"},
+                    "cv_pct": {"type": "number"},
+                    "errors": {"type": "integer"},
+                    "stable": {"type": "boolean"}
+                }
+            }
+        },
+        "explain_checks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["name", "passed", "execution_ms", "node_types", "seq_scan_tables"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "passed": {"type": "boolean"},
+                    "execution_ms": {"type": "number"},
+                    "planning_ms": {"type": "number"},
+                    "shared_hit_blocks": {"type": "integer"},
+                    "shared_read_blocks": {"type": "integer"},
+                    "node_types": {"type": "array", "items": {"type": "string"}},
+                    "seq_scan_tables": {"type": "array", "items": {"type": "string"}},
+                    "detail": {"type": "string"}
+                }
+            }
+        },
+        "correctness_checks": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["profile", "name", "passed"],
+                "properties": {
+                    "profile": {"type": "string"},
+                    "name": {"type": "string"},
+                    "passed": {"type": "boolean"},
+                    "detail": {"type": "string"}
+                }
+            }
+        },
+        "errors": {"type": "integer", "minimum": 0}
+    }
+}
