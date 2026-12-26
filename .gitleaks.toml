@@ -7,8 +7,15 @@ description = "Test canaries and package test fixtures."
 regexTarget = "line"
 paths = [
   '''(^|/)packages/[^/]+/tests/''',
+  '''(^|/)vendor/''',
+  '''(^|/)var/tools/''',
+  '''(^|/)build/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)docs/\.vitepress/(cache|dist)/''',
 ]
 regexes = [
   # File-digest maps: "some/path": "<sha256>". Not a free-form secret assignment.
   '''"[^"\r\n]*"\s*:\s*"[0-9a-f]{64}"''',
+  # Historical Composer script snippet in ecosystem discovery snapshot ("test:api-classification": "vendor/bin/pest ...").
+  '''"test:api-classification"\s*:\s*"vendor/bin/pest\b''',
 ]

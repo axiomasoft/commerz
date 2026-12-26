@@ -147,6 +147,7 @@ uses()->group('pg')->in(
     'EndToEnd/Concurrency/DetectorControlTest.php',
     'EndToEnd/Concurrency/LifecycleConcurrencyTest.php',
     'EndToEnd/Concurrency/PlacementConcurrencyTest.php',
+    'EndToEnd/ConfirmedPickupTest.php',
     'EndToEnd/CrmMixedHostTest.php',
     'EndToEnd/CrmScenarioTest.php',
     'EndToEnd/PgConcurrencyStressTest.php',
