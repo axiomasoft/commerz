@@ -297,6 +297,7 @@ it('lets only the attribute writer and the batch processor write attribute docum
     ])->and($readers)->toBe([
         'Products/Internal/FilterCompiler.php',
         'Search/Internal/PgCatalogSearch.php',
+        'Search/Internal/SearchFacetAggregator.php',
     ]);
 });
 
