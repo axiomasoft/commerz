@@ -33,13 +33,13 @@
         <env name="DB_HOST" value="127.0.0.1"/>
         <env name="DB_PORT" value="54329"/>
         <env name="DB_DATABASE" value="commerz_test"/>
-        <env name="DB_USERNAME" value="skm"/>
-        <env name="DB_PASSWORD" value="skm_dev"/>
+        <env name="DB_USERNAME" value="commerz"/>
+        <env name="DB_PASSWORD" value="commerz"/>
         <env name="PACKMAN_TEST_DESTRUCTIVE_OPT_IN" value="1"/>
         <env name="PGSQL_HOST" value="127.0.0.1"/>
         <env name="PGSQL_PORT" value="54329"/>
         <env name="PGSQL_DATABASE" value="commerz_test"/>
-        <env name="PGSQL_USERNAME" value="skm"/>
-        <env name="PGSQL_PASSWORD" value="skm_dev"/>
+        <env name="PGSQL_USERNAME" value="commerz"/>
+        <env name="PGSQL_PASSWORD" value="commerz"/>
     </php>
 </phpunit>
