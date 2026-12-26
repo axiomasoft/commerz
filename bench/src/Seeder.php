@@ -490,13 +490,13 @@ final class Seeder
             from generate_series(1, {$n}) g
             SQL);
 
-        // Refresh planner statistics so PostgreSQL selects optimal index plans immediately.
+        // Flush GIN pending lists, build visibility maps, and refresh planner statistics so PostgreSQL selects optimal index plans deterministically.
         foreach ([
             'cmz_products', 'cmz_variants', 'cmz_variant_option_values', 'cmz_listings',
             'cmz_category_products', 'cmz_attribute_index', 'cmz_storefront_products',
             'cmz_prices', 'cmz_stock_items', 'cmz_stock_item_links', 'cmz_stock_levels',
         ] as $table) {
-            $db->statement("analyze {$table}");
+            $db->statement("vacuum analyze {$table}");
         }
 
         $elapsed = round(microtime(true) - $started, 2);
