@@ -35,6 +35,8 @@ final readonly class VariantSellables implements SellableProvider
 {
     private const string UUID = '/\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/';
 
+    private const int CHUNK_SIZE = 500;
+
     public function __construct(
         private ConnectionResolverInterface $connections,
         private CommerzOptions $config,
@@ -121,15 +123,24 @@ final readonly class VariantSellables implements SellableProvider
      */
     private function variants(ConnectionInterface $db, array $ids): array
     {
-        return array_values($db->table($this->tables->table('variants').' as v')
-            ->join($this->tables->table('products').' as p', 'p.id', '=', 'v.product_id')
-            ->join($this->tables->table('product_types').' as t', 't.id', '=', 'p.product_type_id')
-            ->whereIn('v.id', $ids)
-            ->select([
-                'v.id', 'v.product_id', 'v.sku', 'v.status', 'v.tax_class', 'v.weight_grams', 'v.attributes as variant_attributes',
-                'p.name as product_name', 'p.status as product_status', 'p.attributes as product_attributes', 't.kind',
-            ])
-            ->get()->all());
+        $rows = [];
+
+        foreach (array_chunk(array_values(array_unique($ids)), self::CHUNK_SIZE) as $chunk) {
+            $batch = $db->table($this->tables->table('variants').' as v')
+                ->join($this->tables->table('products').' as p', 'p.id', '=', 'v.product_id')
+                ->join($this->tables->table('product_types').' as t', 't.id', '=', 'p.product_type_id')
+                ->whereIn('v.id', $chunk)
+                ->select([
+                    'v.id', 'v.product_id', 'v.sku', 'v.status', 'v.tax_class', 'v.weight_grams', 'v.attributes as variant_attributes',
+                    'p.name as product_name', 'p.status as product_status', 'p.attributes as product_attributes', 't.kind',
+                ])
+                ->get()
+                ->all();
+
+            array_push($rows, ...array_values(array_filter($batch, is_object(...))));
+        }
+
+        return $rows;
     }
 
     /**
@@ -140,13 +151,15 @@ final readonly class VariantSellables implements SellableProvider
     {
         $listings = [];
 
-        $rows = $db->table($this->tables->table('listings'))
-            ->where('channel_id', $context->channel->value)
-            ->whereIn('product_id', $productIds)
-            ->get();
+        foreach (array_chunk(array_values(array_unique($productIds)), self::CHUNK_SIZE) as $chunk) {
+            $rows = $db->table($this->tables->table('listings'))
+                ->where('channel_id', $context->channel->value)
+                ->whereIn('product_id', $chunk)
+                ->get();
 
-        foreach ($rows as $row) {
-            $listings[Rows::string($row, 'product_id')] = $row;
+            foreach ($rows as $row) {
+                $listings[Rows::string($row, 'product_id')] = $row;
+            }
         }
 
         return $listings;
@@ -158,26 +171,28 @@ final readonly class VariantSellables implements SellableProvider
      */
     private function options(ConnectionInterface $db, array $variantIds, string $locale): array
     {
-        $rows = $db->table($this->tables->table('variant_option_values').' as vov')
-            ->join($this->tables->table('options').' as o', 'o.id', '=', 'vov.option_id')
-            ->join($this->tables->table('option_values').' as ov', 'ov.id', '=', 'vov.option_value_id')
-            ->join($this->tables->table('product_options').' as po', static function (JoinClause $join): void {
-                $join->on('po.product_id', '=', 'vov.product_id')->on('po.option_id', '=', 'vov.option_id');
-            })
-            ->whereIn('vov.variant_id', $variantIds)
-            ->orderBy('po.position')
-            ->orderBy('o.code')
-            ->select(['vov.variant_id', 'o.name as option_name', 'o.code as option_code', 'ov.label as value_label'])
-            ->get();
-
         $axes = [];
 
-        foreach ($rows as $row) {
-            $axes[Rows::string($row, 'variant_id')][] = [
-                'name' => Rows::localized($row, 'option_name')->resolve($locale),
-                'code' => Rows::string($row, 'option_code'),
-                'value' => Rows::localized($row, 'value_label')->resolve($locale),
-            ];
+        foreach (array_chunk(array_values(array_unique($variantIds)), self::CHUNK_SIZE) as $chunk) {
+            $rows = $db->table($this->tables->table('variant_option_values').' as vov')
+                ->join($this->tables->table('options').' as o', 'o.id', '=', 'vov.option_id')
+                ->join($this->tables->table('option_values').' as ov', 'ov.id', '=', 'vov.option_value_id')
+                ->join($this->tables->table('product_options').' as po', static function (JoinClause $join): void {
+                    $join->on('po.product_id', '=', 'vov.product_id')->on('po.option_id', '=', 'vov.option_id');
+                })
+                ->whereIn('vov.variant_id', $chunk)
+                ->orderBy('po.position')
+                ->orderBy('o.code')
+                ->select(['vov.variant_id', 'o.name as option_name', 'o.code as option_code', 'ov.label as value_label'])
+                ->get();
+
+            foreach ($rows as $row) {
+                $axes[Rows::string($row, 'variant_id')][] = [
+                    'name' => Rows::localized($row, 'option_name')->resolve($locale),
+                    'code' => Rows::string($row, 'option_code'),
+                    'value' => Rows::localized($row, 'value_label')->resolve($locale),
+                ];
+            }
         }
 
         $options = [];
@@ -214,34 +229,37 @@ final readonly class VariantSellables implements SellableProvider
     {
         $categories = $db->table($this->tables->table('categories'))->getGrammar()->wrapTable($this->tables->table('categories'));
         $assignments = $db->table($this->tables->table('category_products'))->getGrammar()->wrapTable($this->tables->table('category_products'));
-        $placeholders = implode(', ', array_fill(0, count($productIds), '?'));
-
-        $rows = $db->select(
-            'with recursive tree (product_id, id, parent_id, code) as ('
-            ."select cp.product_id, c.id, c.parent_id, c.code from {$assignments} cp join {$categories} c on c.id = cp.category_id where cp.product_id in ({$placeholders})"
-            ." union select tree.product_id, c.id, c.parent_id, c.code from tree join {$categories} c on c.id = tree.parent_id"
-            .') select distinct product_id, code from tree',
-            $productIds,
-        );
-
         $codes = [];
 
-        foreach ($rows as $row) {
-            if (is_object($row)) {
-                $codes[Rows::string($row, 'product_id')][] = Rows::string($row, 'code');
+        foreach (array_chunk(array_values(array_unique($productIds)), self::CHUNK_SIZE) as $chunk) {
+            $placeholders = implode(', ', array_fill(0, count($chunk), '?'));
+
+            $rows = $db->select(
+                'with recursive tree (product_id, id, parent_id, code) as ('
+                ."select cp.product_id, c.id, c.parent_id, c.code from {$assignments} cp join {$categories} c on c.id = cp.category_id where cp.product_id in ({$placeholders})"
+                ." union select tree.product_id, c.id, c.parent_id, c.code from tree join {$categories} c on c.id = tree.parent_id"
+                .') select distinct product_id, code from tree',
+                $chunk,
+            );
+
+            foreach ($rows as $row) {
+                if (is_object($row)) {
+                    $codes[Rows::string($row, 'product_id')][] = Rows::string($row, 'code');
+                }
             }
         }
 
         return array_map(static function (array $list): array {
-            sort($list);
+            $unique = array_values(array_unique($list));
+            sort($unique);
 
-            return $list;
+            return $unique;
         }, $codes);
     }
 
     /**
      * @param  array<string, array<array-key, mixed>>  $documents
-     * @return list<string> codes of the retired attributes among those the documents hold
+     * @return array<string, true> retired attribute codes set for O(1) lookup
      */
     private function retired(ConnectionInterface $db, array $documents): array
     {
@@ -257,13 +275,23 @@ final readonly class VariantSellables implements SellableProvider
             return [];
         }
 
-        $rows = $db->table($this->tables->table('attributes'))
-            ->whereIn('code', array_keys($codes))
-            ->where('status', AttributeStatus::Retired->value)
-            ->select('code')
-            ->get();
+        $retired = [];
 
-        return array_values(array_map(static fn (object $row): string => Rows::string($row, 'code'), $rows->all()));
+        foreach (array_chunk(array_keys($codes), self::CHUNK_SIZE) as $chunk) {
+            $rows = $db->table($this->tables->table('attributes'))
+                ->whereIn('code', $chunk)
+                ->where('status', AttributeStatus::Retired->value)
+                ->pluck('code')
+                ->all();
+
+            foreach ($rows as $code) {
+                if (is_string($code)) {
+                    $retired[$code] = true;
+                }
+            }
+        }
+
+        return $retired;
     }
 
     /** @return array<array-key, mixed> product and variant attribute documents merged; their keys never overlap */
@@ -279,7 +307,7 @@ final readonly class VariantSellables implements SellableProvider
      * Scalar facts for promotion conditions: arrays (localized text, multi enum, measure) and retired attributes stay out.
      *
      * @param  array<array-key, mixed>  $document
-     * @param  list<string>  $retired
+     * @param  array<string, true>  $retired
      * @return array<string, string|int|bool>
      */
     private static function facts(array $document, array $retired): array
@@ -287,8 +315,9 @@ final readonly class VariantSellables implements SellableProvider
         $facts = [];
 
         foreach ($document as $code => $value) {
-            if ((is_string($value) || is_int($value) || is_bool($value)) && ! in_array((string) $code, $retired, true)) {
-                $facts[(string) $code] = $value;
+            $key = (string) $code;
+            if ((is_string($value) || is_int($value) || is_bool($value)) && ! isset($retired[$key])) {
+                $facts[$key] = $value;
             }
         }
 

@@ -40,6 +40,8 @@ use Packman\Attributes\Internal;
 #[Internal]
 final readonly class PriceCandidates
 {
+    private const int SELLABLE_CHUNK = 1000;
+
     public function __construct(
         private ConnectionResolverInterface $connections,
         private CommerzOptions $config,
@@ -60,6 +62,27 @@ final readonly class PriceCandidates
         $uniqueSellables = array_values(array_unique($sellables));
         $db = $this->db();
 
+        if (count($uniqueSellables) > self::SELLABLE_CHUNK) {
+            $merged = [];
+
+            foreach (array_chunk($uniqueSellables, self::SELLABLE_CHUNK) as $chunk) {
+                array_push($merged, ...$this->loadChunk($db, $chunk, $channel, $currency));
+            }
+
+            usort($merged, static fn (ListedPrice $a, ListedPrice $b): int => strcmp($a->id, $b->id));
+
+            return $merged;
+        }
+
+        return $this->loadChunk($db, $uniqueSellables, $channel, $currency);
+    }
+
+    /**
+     * @param  list<string>  $uniqueSellables
+     * @return list<ListedPrice>
+     */
+    private function loadChunk(ConnectionInterface $db, array $uniqueSellables, ChannelId $channel, Currency $currency): array
+    {
         // Single query loads all active channel price lists and their direct prices for the requested sellables.
         $joinedRows = $db->table($this->tables->table('price_lists').' as l')
             ->join($this->tables->table('price_list_channels').' as c', 'c.price_list_id', '=', 'l.id')

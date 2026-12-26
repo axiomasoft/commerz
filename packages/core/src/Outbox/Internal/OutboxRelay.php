@@ -72,6 +72,7 @@ final readonly class OutboxRelay
         usort($rows, static fn (mixed $a, mixed $b): int => self::int($a, 'id') <=> self::int($b, 'id'));
 
         $consumers = $this->consumers();
+        $deliveredIds = [];
         $delivered = 0;
         $failed = 0;
 
@@ -86,17 +87,39 @@ final readonly class OutboxRelay
                     $consumer->consume($event);
                 }
             } catch (Throwable $e) {
+                $this->markDelivered($connection, $table, $deliveredIds);
+                $deliveredIds = [];
                 $this->fail($connection, $table, $id, self::int($row, 'attempts'), $e);
                 $failed++;
 
                 continue;
             }
 
-            $connection->update("update {$table} set delivered_at = now(), last_error = null where id = ?", [$id]);
+            $deliveredIds[] = $id;
             $delivered++;
         }
 
+        $this->markDelivered($connection, $table, $deliveredIds);
+
         return new RelayReport(count($rows), $delivered, $failed);
+    }
+
+    /**
+     * Batch-marks delivered messages in a single statement (turning up to 1,000 UPDATE round-trips into 1).
+     *
+     * @param  list<int>  $ids
+     */
+    private function markDelivered(ConnectionInterface $connection, string $table, array $ids): void
+    {
+        if ($ids === []) {
+            return;
+        }
+
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+        $connection->update(
+            "update {$table} set delivered_at = now(), last_error = null where id in ({$placeholders})",
+            $ids,
+        );
     }
 
     public static function backoffSeconds(int $attempts): int

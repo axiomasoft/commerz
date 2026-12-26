@@ -267,8 +267,10 @@ final readonly class DatabasePrices implements Prices
     {
         $views = [];
 
-        foreach ($this->db()->table($this->tables->table('prices'))->whereIn('id', $ids)->get() as $row) {
-            $views[Rows::string($row, 'id')] = self::view($row);
+        foreach (array_chunk(array_values(array_unique($ids)), 1000) as $chunk) {
+            foreach ($this->db()->table($this->tables->table('prices'))->whereIn('id', $chunk)->get() as $row) {
+                $views[Rows::string($row, 'id')] = self::view($row);
+            }
         }
 
         return $views;

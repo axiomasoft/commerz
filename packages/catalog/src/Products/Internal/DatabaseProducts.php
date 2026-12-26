@@ -620,13 +620,23 @@ final readonly class DatabaseProducts implements Products
             return [];
         }
 
-        $retired = $db->table($this->tables->table('attributes'))
-            ->whereIn('code', array_values(array_unique($codes)))
-            ->where('status', AttributeStatus::Retired->value)
-            ->pluck('code')
-            ->all();
+        $result = [];
 
-        return array_fill_keys(array_filter($retired, is_string(...)), true);
+        foreach (array_chunk(array_values(array_unique($codes)), self::UPSERT_CHUNK) as $chunk) {
+            $retired = $db->table($this->tables->table('attributes'))
+                ->whereIn('code', $chunk)
+                ->where('status', AttributeStatus::Retired->value)
+                ->pluck('code')
+                ->all();
+
+            foreach ($retired as $code) {
+                if (is_string($code)) {
+                    $result[$code] = true;
+                }
+            }
+        }
+
+        return $result;
     }
 
     private function db(): ConnectionInterface

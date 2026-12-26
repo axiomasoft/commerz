@@ -286,10 +286,14 @@ final readonly class DatabaseCollections implements Collections
             $this->lockManual($command->collection);
             $ids = array_map(static fn (ProductId $product): string => $product->value, $command->products);
 
-            $deleted = $db->table($this->tables->table('collection_products'))
-                ->where('collection_id', $command->collection->value)
-                ->whereIn('product_id', $ids)
-                ->delete();
+            $deleted = 0;
+
+            foreach (array_chunk(array_values(array_unique($ids)), self::INSERT_CHUNK) as $chunk) {
+                $deleted += $db->table($this->tables->table('collection_products'))
+                    ->where('collection_id', $command->collection->value)
+                    ->whereIn('product_id', $chunk)
+                    ->delete();
+            }
 
             if ($deleted > 0) {
                 $db->table($this->tables->table('collections'))
@@ -469,20 +473,31 @@ final readonly class DatabaseCollections implements Collections
      */
     private function assertProductsExist(ConnectionInterface $db, array $ids): void
     {
-        if ($ids === []) {
+        $unique = array_values(array_unique($ids));
+        sort($unique);
+
+        if ($unique === []) {
             return;
         }
 
-        $found = $db->table($this->tables->table('products'))
-            ->whereIn('id', $ids)
-            ->orderBy('id')
-            ->lock('for share')
-            ->pluck('id')
-            ->all();
+        $known = [];
 
-        $known = array_fill_keys(array_filter($found, is_string(...)), true);
+        foreach (array_chunk($unique, self::INSERT_CHUNK) as $chunk) {
+            $found = $db->table($this->tables->table('products'))
+                ->whereIn('id', $chunk)
+                ->orderBy('id')
+                ->lock('for share')
+                ->pluck('id')
+                ->all();
 
-        foreach ($ids as $id) {
+            foreach ($found as $id) {
+                if (is_string($id)) {
+                    $known[$id] = true;
+                }
+            }
+        }
+
+        foreach ($unique as $id) {
             if (! isset($known[$id])) {
                 throw new ProductNotFound($id);
             }
@@ -578,24 +593,34 @@ final readonly class DatabaseCollections implements Collections
         $retired = [];
 
         if ($codes !== []) {
-            $retiredCodes = $db->table($this->tables->table('attributes'))
-                ->whereIn('code', array_values(array_unique($codes)))
-                ->where('status', AttributeStatus::Retired->value)
-                ->pluck('code')
-                ->all();
-            $retired = array_fill_keys(array_filter($retiredCodes, is_string(...)), true);
+            foreach (array_chunk(array_values(array_unique($codes)), self::INSERT_CHUNK) as $chunk) {
+                $retiredCodes = $db->table($this->tables->table('attributes'))
+                    ->whereIn('code', $chunk)
+                    ->where('status', AttributeStatus::Retired->value)
+                    ->pluck('code')
+                    ->all();
+
+                foreach ($retiredCodes as $code) {
+                    if (is_string($code)) {
+                        $retired[$code] = true;
+                    }
+                }
+            }
         }
 
         $axes = [];
-        $axisRows = $db->table($this->tables->table('product_options').' as p')
-            ->join($this->tables->table('options').' as o', 'o.id', '=', 'p.option_id')
-            ->whereIn('p.product_id', array_keys($documents))
-            ->orderBy('p.position')
-            ->select('p.product_id', 'o.code')
-            ->get();
 
-        foreach ($axisRows as $axis) {
-            $axes[Rows::string($axis, 'product_id')][] = Rows::string($axis, 'code');
+        foreach (array_chunk(array_keys($documents), self::INSERT_CHUNK) as $chunk) {
+            $axisRows = $db->table($this->tables->table('product_options').' as p')
+                ->join($this->tables->table('options').' as o', 'o.id', '=', 'p.option_id')
+                ->whereIn('p.product_id', $chunk)
+                ->orderBy('p.position')
+                ->select('p.product_id', 'o.code')
+                ->get();
+
+            foreach ($axisRows as $axis) {
+                $axes[Rows::string($axis, 'product_id')][] = Rows::string($axis, 'code');
+            }
         }
 
         return array_map(static function (object $row) use ($documents, $retired, $axes): ProductView {

@@ -105,13 +105,14 @@ final readonly class PgCatalogSearch implements CatalogSearchPort
         // Compile all main filters upfront so invalid filters fail fast before executing queries.
         $mainConditions = $this->compileFilters($db, $query->filters, $attributeDefinitions, $isPg);
 
-        $facets = $this->computeFacets($db, $query, $attributeDefinitions, $isPg);
-
         if ($mainConditions === null) {
+            $facets = $this->computeFacets($db, $query, $attributeDefinitions, $isPg, onlyDisjunctive: true);
+
             return new CatalogSearchResult(new Page([]), 0, $facets);
         }
 
         $total = $this->countMatches($db, $query, $mainConditions, $isPg);
+        $facets = $this->computeFacets($db, $query, $attributeDefinitions, $isPg, onlyDisjunctive: $total === 0);
 
         if ($total === 0) {
             return new CatalogSearchResult(new Page([]), 0, $facets);
@@ -350,32 +351,45 @@ final readonly class PgCatalogSearch implements CatalogSearchPort
     private function applyTermFilter(Builder $products, string $term, ?string $locale, bool $isPg): void
     {
         $pattern = '%'.self::escapeLike($term).'%';
+        $productsTable = $this->tables->table('products');
         $variants = $this->tables->table('variants');
         $index = $this->tables->table('attribute_index');
 
-        $products->where(static function (Builder $q) use ($pattern, $locale, $variants, $index, $isPg): void {
-            if ($isPg) {
-                $q->whereRaw("p.handle ilike ? escape '\\'", [$pattern])
-                    ->orWhereRaw("p.name::text ilike ? escape '\\'", [$pattern])
-                    ->orWhereRaw("coalesce(p.description::text, '') ilike ? escape '\\'", [$pattern]);
+        if ($isPg) {
+            // UNION subquery lets PostgreSQL combine all three pg_trgm GIN indexes via Bitmap/HashAggregate
+            // instead of falling back to a 1M-row sequential scan across OR-ed EXISTS predicates.
+            $hasJsonEscape = str_contains($term, '"') || str_contains($term, '\\');
+
+            if ($locale !== null && $hasJsonEscape) {
+                $productsPredicate = "(tp.search_text ilike ? escape '\\' or coalesce(tp.name ->> ?, '') ilike ? escape '\\')";
+                $bindings = [$pattern, $locale, $pattern];
+            } else {
+                // search_text is GIN-indexed; refine inside the branch so cross-column boundaries never match.
+                $localeRefinement = $locale !== null ? " or coalesce(tp.name ->> ?, '') ilike ? escape '\\'" : '';
+                $productsPredicate = "tp.search_text ilike ? escape '\\' and (tp.handle ilike ? escape '\\' or tp.name::text ilike ? escape '\\' or coalesce(tp.description::text, '') ilike ? escape '\\'{$localeRefinement})";
+                $bindings = [$pattern, $pattern, $pattern, $pattern];
 
                 if ($locale !== null) {
-                    $q->orWhereRaw("coalesce(p.name ->> ?, '') ilike ? escape '\\'", [$locale, $pattern]);
+                    $bindings[] = $locale;
+                    $bindings[] = $pattern;
                 }
-
-                $q->orWhereExists(static fn (Builder $sv): Builder => $sv->selectRaw('1')
-                    ->from($variants.' as sv')
-                    ->whereColumn('sv.product_id', 'p.id')
-                    ->where('sv.status', VariantStatus::Active->value)
-                    ->whereRaw("sv.sku ilike ? escape '\\'", [$pattern]))
-                    ->orWhereExists(static fn (Builder $si): Builder => $si->selectRaw('1')
-                        ->from($index.' as si')
-                        ->whereColumn('si.product_id', 'p.id')
-                        ->whereRaw("si.term ilike ? escape '\\'", [$pattern]));
-
-                return;
             }
 
+            $bindings[] = VariantStatus::Active->value;
+            $bindings[] = $pattern;
+            $bindings[] = $pattern;
+
+            $products->whereRaw(
+                "p.id in (select tp.id from {$productsTable} as tp where {$productsPredicate}"
+                ." union select sv.product_id from {$variants} as sv where sv.status = ? and sv.sku ilike ? escape '\\'"
+                ." union select si.product_id from {$index} as si where si.term is not null and si.term ilike ? escape '\\')",
+                $bindings,
+            );
+
+            return;
+        }
+
+        $products->where(static function (Builder $q) use ($pattern, $variants, $index): void {
             $q->whereRaw("lower(p.handle) like lower(?) escape '\\'", [$pattern])
                 ->orWhereRaw("lower(p.name) like lower(?) escape '\\'", [$pattern])
                 ->orWhereRaw("lower(coalesce(p.description, '')) like lower(?) escape '\\'", [$pattern])
@@ -400,6 +414,7 @@ final readonly class PgCatalogSearch implements CatalogSearchPort
         CatalogSearchQuery $query,
         array $attributeDefinitions,
         bool $isPg,
+        bool $onlyDisjunctive = false,
     ): array {
         if ($query->facets === []) {
             return [];
@@ -419,6 +434,17 @@ final readonly class PgCatalogSearch implements CatalogSearchPort
                     code: $request->code,
                     kind: $request->kind === FacetKind::Auto ? FacetKind::Option : $request->kind,
                     disjunctive: $request->disjunctive,
+                    values: [],
+                );
+
+                continue;
+            }
+
+            if ($onlyDisjunctive && ! $request->disjunctive) {
+                $distributions[$request->code] = new FacetDistribution(
+                    code: $request->code,
+                    kind: $resolvedKind,
+                    disjunctive: false,
                     values: [],
                 );
 

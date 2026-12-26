@@ -230,9 +230,9 @@ final readonly class DatabaseOrders implements Orders
 
             $bookingRefs = array_map(static fn (string $id): string => 'order:'.$id, $orderIds);
 
-            if ($orderIds !== []) {
+            foreach (array_chunk($orderIds, 1000) as $chunk) {
                 foreach ($this->db()->table($this->tables->table('fulfillments'))
-                    ->whereIn('order_id', $orderIds)
+                    ->whereIn('order_id', $chunk)
                     ->pluck('id') as $fulfillmentId) {
                     if (is_string($fulfillmentId)) {
                         $bookingRefs[] = 'fulfillment:'.$fulfillmentId;

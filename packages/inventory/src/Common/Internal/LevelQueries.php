@@ -33,6 +33,8 @@ use Packman\Attributes\Internal;
 #[Internal]
 final readonly class LevelQueries
 {
+    private const int SELLABLE_CHUNK = 1000;
+
     private const array LEVEL_COLUMNS = [
         'i.id as stock_item_id', 'i.sku', 'l.id as location_id', 'l.code as location_code',
         'lv.on_hand', 'lv.reserved', 'lv.safety_stock', 'lv.version', 'lv.updated_at',
@@ -171,29 +173,49 @@ final readonly class LevelQueries
             return [];
         }
 
+        $unique = array_values(array_unique($sellables));
         $outstanding = 'ln.units - ln.consumed_units - ln.released_units - ln.expired_units';
+        $collected = [];
 
-        $rows = $this->db()->select(
-            'with src as (select s.location_id, s.priority, l.code'
-            ." from {$this->tables->table('stock_sources')} s join {$this->tables->table('stock_locations')} l on l.id = s.location_id"
-            ." where s.channel_id = ? and l.status = 'active')"
-            .' select k.sellable_ref, k.stock_item_id, k.quantity_per_unit, i.policy, i.status as item_status,'
-            .' src.location_id, src.code as location_code, src.priority,'
-            .' greatest(0, lv.on_hand::numeric - lv.reserved - lv.safety_stock + coalesce(x.expired, 0))::bigint as free'
-            ." from {$this->tables->table('stock_item_links')} k"
-            ." join {$this->tables->table('stock_items')} i on i.id = k.stock_item_id"
-            .' left join src on true'
-            ." left join {$this->tables->table('stock_levels')} lv on lv.stock_item_id = k.stock_item_id and lv.location_id = src.location_id"
-            ." left join lateral (select sum(({$outstanding})::numeric * ln.quantity_per_unit) as expired"
-            ." from {$this->tables->table('stock_reservation_lines')} ln"
-            ." join {$this->tables->table('stock_reservations')} r on r.id = ln.reservation_id and r.generation = ln.generation"
-            ." where ln.stock_level_id = lv.id and {$outstanding} > 0 and r.state = 'active' and r.expires_at <= now()) x on true"
-            .' where k.sellable_ref in ('.implode(', ', array_fill(0, count($sellables), '?')).')'
-            .' order by k.sellable_ref, k.stock_item_id, src.priority, src.code',
-            [$channel, ...$sellables],
-        );
+        foreach (array_chunk($unique, self::SELLABLE_CHUNK) as $chunk) {
+            $rows = $this->db()->select(
+                'with src as (select s.location_id, s.priority, l.code'
+                ." from {$this->tables->table('stock_sources')} s join {$this->tables->table('stock_locations')} l on l.id = s.location_id"
+                ." where s.channel_id = ? and l.status = 'active')"
+                .' select k.sellable_ref, k.stock_item_id, k.quantity_per_unit, i.policy, i.status as item_status,'
+                .' src.location_id, src.code as location_code, src.priority,'
+                .' greatest(0, lv.on_hand::numeric - lv.reserved - lv.safety_stock + coalesce(x.expired, 0))::bigint as free'
+                ." from {$this->tables->table('stock_item_links')} k"
+                ." join {$this->tables->table('stock_items')} i on i.id = k.stock_item_id"
+                .' left join src on true'
+                ." left join {$this->tables->table('stock_levels')} lv on lv.stock_item_id = k.stock_item_id and lv.location_id = src.location_id"
+                ." left join lateral (select sum(({$outstanding})::numeric * ln.quantity_per_unit) as expired"
+                ." from {$this->tables->table('stock_reservation_lines')} ln"
+                ." join {$this->tables->table('stock_reservations')} r on r.id = ln.reservation_id and r.generation = ln.generation"
+                ." where ln.stock_level_id = lv.id and {$outstanding} > 0 and r.state = 'active' and r.expires_at <= now()) x on true"
+                .' where k.sellable_ref in ('.implode(', ', array_fill(0, count($chunk), '?')).')'
+                .' order by k.sellable_ref, k.stock_item_id, src.priority, src.code',
+                [$channel, ...$chunk],
+            );
 
-        return array_values(array_filter($rows, is_object(...)));
+            array_push($collected, ...array_values(array_filter($rows, is_object(...))));
+        }
+
+        if (count($unique) > self::SELLABLE_CHUNK) {
+            usort($collected, static fn (object $a, object $b): int => [
+                Rows::string($a, 'sellable_ref'),
+                Rows::string($a, 'stock_item_id'),
+                Rows::nullableInt($a, 'priority') ?? 0,
+                Rows::nullableString($a, 'location_code') ?? '',
+            ] <=> [
+                Rows::string($b, 'sellable_ref'),
+                Rows::string($b, 'stock_item_id'),
+                Rows::nullableInt($b, 'priority') ?? 0,
+                Rows::nullableString($b, 'location_code') ?? '',
+            ]);
+        }
+
+        return $collected;
     }
 
     private function nonEmpty(string $column, string $id, string $order): bool
