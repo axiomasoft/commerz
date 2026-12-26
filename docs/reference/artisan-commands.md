@@ -110,3 +110,28 @@ commerz:sales:expire-orders [--limit=]
 | Option | Description |
 |---|---|
 | `--limit=` | Orders to expire in this pass, 1..1000 (default `commerz-sales.orders.expire_batch`) |
+
+## commerz:webhooks:dispatch
+
+Dispatch due Commerz webhook deliveries with HMAC-SHA256 signing and exponential
+retries. Package: core.
+
+```text
+commerz:webhooks:dispatch [--batch=100]
+```
+
+| Option | Description |
+|---|---|
+| `--batch=100` | Deliveries attempted per run (1..1000) |
+
+## commerz:subscriptions:bill
+
+Process due subscription billing cycles. Package: subscriptions.
+
+```text
+commerz:subscriptions:bill [--limit=]
+```
+
+| Option | Description |
+|---|---|
+| `--limit=` | Maximum due billing cycles to process (defaults to `commerz-subscriptions.batch_size`) |

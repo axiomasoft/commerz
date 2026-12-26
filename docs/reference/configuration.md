@@ -70,6 +70,35 @@ is optional. Values are validated at boot; an invalid value is an
 | `orders.expire_batch` | `100` | Orders expired in one pass (1..1000) |
 | `payments.lease_seconds` | `120` | Lease of a network operation (10..3600); keep it above the HTTP timeout of the gateway client |
 
+## commerz-stored-value — `config/commerz-stored-value.php`
+
+| Key | Default | Description |
+|---|---|---|
+| `max_tenders_per_quote` | `5` | Maximum stored-value tenders accepted on a single quote settlement |
+| `default_hold_ttl_seconds` | `1800` | Default TTL (seconds) for checkout holds when `expiresAt` is omitted (`null` = no auto-expiry) |
+| `gift_cards.code_length` | `16` | Length of generated random gift-card codes (excluding prefix and separators) |
+| `gift_cards.code_alphabet` | `23456789ABCDEFGHJKMNPQRSTUVWXYZ` | Characters used when generating gift-card codes (16..64 distinct `A-Z` / `0-9`) |
+| `gift_cards.code_prefix` | `GC` | Optional uppercase prefix prepended to generated gift-card codes |
+| `gift_cards.default_expiry_days` | `null` | Default validity period in days (`null` = never expires) |
+
+## commerz-subscriptions — `config/commerz-subscriptions.php`
+
+| Key | Default | Description |
+|---|---|---|
+| `batch_size` | `100` | Maximum due billing cycles processed in a single batch run |
+| `retry_policy.max_attempts` | `4` | Total attempts per billing cycle (1 initial attempt + retries) |
+| `retry_policy.backoff_delays_seconds` | `[86400, 259200, 604800]` | Delay in seconds before each subsequent retry (1d, 3d, 7d) |
+| `retry_policy.exhausted_action` | `'cancel'` | Contract transition when retries exhaust: `cancel`, `pause`, or `keep_past_due` |
+
+## commerz-b2b — `config/commerz-b2b.php`
+
+| Key | Default | Description |
+|---|---|---|
+| `default_quote_validity_days` | `30` | Default validity window (days) for staged B2B quotes |
+| `max_hierarchy_depth` | `10` | Maximum nesting depth for `BusinessUnit` hierarchies (`0` = root company) |
+| `allow_self_approval` | `false` | Whether an `ApprovalFlow` requester may approve their own request |
+| `quote_request_prefix` | `'RFQ'` | Prefix prepended to generated RFQ numbers |
+
 ## Environment
 
 The core reads no environment variables itself. Database access is the host's

@@ -4,25 +4,32 @@ layout: home
 hero:
   name: Commerz
   text: An embeddable commerce engine for Laravel
-  tagline: Headless and transport-agnostic. Catalog, stock, prices and taxes, promotions, delivery, and cart → order → payment → fulfillment → return, as a family of Composer packages on PostgreSQL.
+  tagline: Headless and transport-agnostic. Twelve Composer packages covering catalog, stock, pricing, promotions, shipping, sales, stored value, subscriptions, and B2B on PostgreSQL.
   actions:
     - theme: brand
       text: Get started
       link: /getting-started/introduction
     - theme: alt
-      text: Architecture
-      link: /architecture/README
+      text: Quick start
+      link: /getting-started/quick-start-shop
+    - theme: alt
+      text: Comparison
+      link: /comparison
     - theme: alt
       text: API reference
       link: /reference/api/
 
 features:
-  - title: Embeddable
-    details: An online store installs everything; a CRM installs the core and sales, and sells its own entities through a SellableProvider. Nothing carries code it does not use.
-  - title: Typed API
-    details: Commands are final readonly data classes, every module is a contract, results are views. Public types carry #[Api] or #[Spi] and follow SemVer.
-  - title: Invariants in PostgreSQL
-    details: Stock never goes negative, a coupon is never over-spent, an order is placed once. Constraints, locks and a fixed lock order enforce it, and N-process tests prove it.
-  - title: Extensible by plugins
-    details: Five extension mechanisms and a closed set of contribution kinds — gateways, carriers, tax calculators, promotion rules, quote stages — keyed by stable names.
+  - title: Embeddable 12-package family
+    details: Install everything via commerz-full for a storefront, or pick only core + sales for a CRM selling custom entities through SellableProvider.
+  - title: Typed #[Api] and #[Spi] contracts
+    details: Commands are final readonly DTOs, modules expose strict interfaces, and every public symbol carries a Packman surface attribute under SemVer governance.
+  - title: Invariants enforced in PostgreSQL
+    details: Non-negative stock, double-entry stored-value ledgers, coupon caps, single-placement orders, and quote-digest checks hold under real multi-process contention.
+  - title: Engineered for 1,000,000 products
+    details: Covering and partial PostgreSQL indexes, trigger-backed pg_trgm search, keyset pagination, batched storefront projection, and chunked outbox relay.
+  - title: Extensible plugin architecture
+    details: Closed Packman extension kinds for payment gateways, carriers, tax engines, promotion rules, quote stages, pickup providers, and order splitters.
+  - title: Production operations & testkit
+    details: Multi-stage SHA-pinned CI, doctor checks, idempotent reconciliation, security policy gates, in-memory port fakes, and multi-process concurrency harnesses.
 ---

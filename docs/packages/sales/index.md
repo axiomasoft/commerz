@@ -60,11 +60,27 @@ Per line: `ordered = cancelled + fulfilled + outstanding`, `returned ≤ fulfill
 
 ## Placing an order
 
-`Checkout::place(new PlaceOrder($cart, $expectedTotal))` re-runs the quote, compares
-the total to what the buyer accepted (`QuoteChanged` on a difference), then in
-one transaction inserts the order, reserves stock and consumes promotion usage.
-It is idempotent: a retry never creates a second order. See
-[Invariants](../../architecture/invariants#order-placement-transaction).
+`Checkout::place(new PlaceOrder($cart, $expectedTotal))` re-runs the quote,
+compares the total to what the buyer accepted (`QuoteChanged` on a difference),
+then in one transaction inserts the order, reserves stock and consumes promotion
+usage. It is idempotent: a retry never creates a second order.
+
+For hardened storefront checkouts, `PlaceOrder` also supports:
+
+- **`expectedQuoteDigest`** (`AcceptedQuoteDigest`): re-quotes under
+  `SaleTermsGuard::shared()` and rejects silent composition changes (line
+  prices, discounts, taxes, delivery) with `QuoteCompositionChanged` even when
+  the grand total matches. When `version` also drifted, `CartChanged` is
+  thrown first.
+- **Confirmed checkout & conditional cart changes** (`ConfirmedCheckout`,
+  `ConditionalCartChanges`): enforces `lastQuotedVersion` and
+  `lastQuotedTermsHash` when `expectedQuoteDigest` is omitted, plus writer
+  fences against concurrent cart edits.
+- **Checked pickup** (`CheckedPickup` / `LocalCheckedPickup`): allows pickup
+  checkouts without requiring a shipping address.
+
+See [Invariants](../../architecture/invariants#order-placement-transaction) and
+[Consistency](../../advanced/consistency).
 
 ## Payments, refunds and gateways
 

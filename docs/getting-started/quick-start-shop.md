@@ -38,11 +38,11 @@ $channel = Commerz::channels()->create(
 use Commerz\Catalog\Facades\Catalog;
 use Commerz\Measures\LocalizedText;
 
-$text = fn (string $value) => LocalizedText::of('ru', $value);
+$text = fn (string $value) => LocalizedText::of('en', $value);
 
-Catalog::options()->define(new DefineOption('size', $text('Размер'), ['s' => $text('S'), 'm' => $text('M')]));
-$apparel = Catalog::productTypes()->create(new CreateProductType('apparel', $text('Одежда'), variantAxes: ['size']));
-$tee = Catalog::products()->create(new CreateProduct($apparel->id, 'tee', $text('Футболка')));
+Catalog::options()->define(new DefineOption('size', $text('Size'), ['s' => $text('S'), 'm' => $text('M')]));
+$apparel = Catalog::productTypes()->create(new CreateProductType('apparel', $text('Apparel'), variantAxes: ['size']));
+$tee = Catalog::products()->create(new CreateProduct($apparel->id, 'tee', $text('T-Shirt')));
 $small = Catalog::variants()->create(new CreateVariant($tee->id, 'TEE-S', ['size' => 's'], weightGrams: 300));
 Catalog::listings()->publish(new PublishProduct($tee->id, $channel));
 ```
@@ -100,7 +100,7 @@ The activator (`automatic` or `coupon`) and the rule keys are
 use Commerz\Shipping\Facades\Shipping;
 
 $zone = Shipping::zones()->create(new CreateZone('ru', 'Russia', [ZoneMember::country('RU')]));
-Shipping::methods()->create(new CreateMethod('courier', $text('Курьер'), 'manual', [$channel], [
+Shipping::methods()->create(new CreateMethod('courier', $text('Courier'), 'manual', [$channel], [
     new ZoneRate($zone->id, $rub, new RateSpec('flat', ['amount' => Money::of('300.00', 'RUB')]),
         Money::of('5000.00', 'RUB'), taxIncluded: true),
 ]));

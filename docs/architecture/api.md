@@ -326,10 +326,10 @@ reads; booking itself is the `ShipmentBooking` port, always outside a database
 transaction).
 
 ```php
-$ru  = Shipping::zones()->create(new CreateZone(code: 'ru', name: 'Россия', members: [ZoneMember::country('RU')]));
-$msk = Shipping::zones()->create(new CreateZone(code: 'msk', name: 'Москва', members: [ZoneMember::region('RU-MOW')]));
+$ru  = Shipping::zones()->create(new CreateZone(code: 'ru', name: 'Russia', members: [ZoneMember::country('RU')]));
+$msk = Shipping::zones()->create(new CreateZone(code: 'msk', name: 'Moscow', members: [ZoneMember::region('RU-MOW')]));
 Shipping::methods()->create(new CreateMethod(
-    code: 'courier', name: new LocalizedText(['ru' => 'Курьер', 'en' => 'Courier']), carrier: 'manual',
+    code: 'courier', name: new LocalizedText(['ru' => 'Courier RU', 'en' => 'Courier']), carrier: 'manual',
     channels: [$channel->id],
     rates: [
         new ZoneRate($ru->id, Currency::of('RUB'), new RateSpec('weight_table', ['steps' => [
