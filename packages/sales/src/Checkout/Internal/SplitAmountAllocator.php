@@ -146,7 +146,7 @@ final readonly class SplitAmountAllocator
 
             $children[$seller] = new QuoteResult(
                 $quote->context, $lines, $orderAdjustments,
-                $charge === null ? null : new DeliveryCharge($charge->methodCode, $charge->name, $charge->carrier, $gross, $charge->taxIncluded),
+                $charge === null ? null : new DeliveryCharge($charge->methodCode, $charge->name, $charge->carrier, $gross, $charge->taxIncluded, $charge->mode, $charge->pickupPoint),
                 $deliveryAdjustments[$i] ?? [], [...$taxLines, ...$deliveryTaxes[$i] ?? []],
                 new QuoteTotals($subtotal, $discount, $delivery, $tax, $total),
                 $quote->rejections, $quote->codes, $quote->fingerprint,

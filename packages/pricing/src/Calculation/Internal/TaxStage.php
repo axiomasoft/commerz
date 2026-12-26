@@ -68,7 +68,8 @@ final readonly class TaxStage implements QuoteStage
         }
 
         $calculator = $this->container->make(Contributions::class)->get(TaxCalculator::KIND, $config->taxCalculator, TaxCalculator::class);
-        $request = new TaxRequest($state->context(), $state->input->delivery?->address, $items);
+        $taxAddress = $state->delivery?->pickupPoint?->toDeliveryAddress() ?? $state->input->delivery?->address;
+        $request = new TaxRequest($state->context(), $taxAddress, $items);
         $result = $calculator->calculate($request);
 
         $this->container->make(TaxResultValidator::class)->assertValid($config->taxCalculator, $request, $result);

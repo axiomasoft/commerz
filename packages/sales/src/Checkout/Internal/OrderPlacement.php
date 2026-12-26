@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Commerz\Sales\Checkout\Internal;
 
 use Commerz\Operations\Contracts\OperationReceipts;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Operations\Fingerprint;
 use Commerz\Ports\Customers\Contracts\CustomerDirectory;
+use Commerz\Quotes\Data\QuoteResult;
 use Commerz\Sales\Carts\Enums\CartState;
 use Commerz\Sales\Carts\Exceptions\CartNotFound;
 use Commerz\Sales\Carts\Exceptions\SellableNotPurchasable;
@@ -58,6 +60,7 @@ final readonly class OrderPlacement implements Checkout
         private SalesOptions $config,
         private OrderRows $orders,
         private MultiOrderPlacementCoordinator $coordinator,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function place(PlaceOrder $command): OrderView
@@ -95,6 +98,7 @@ final readonly class OrderPlacement implements Checkout
         $placement = $prepared->state === CartState::Converted ? null : $this->prepare($command, $prepared);
 
         $work = function () use ($prepared, $placement, $place, $command): OrderView|PlacedOrderGroup {
+            $this->termsGuard?->shared();
             $cart = $this->carts->lock($prepared->id);
             if ($cart->state === CartState::Converted || $placement === null) {
                 throw new CartAlreadyPlaced($cart->id, $this->coordinator->placedOrderId($cart->id));
@@ -102,8 +106,30 @@ final readonly class OrderPlacement implements Checkout
             if ($cart->version !== $prepared->version) {
                 throw new CartChanged($cart->id, $prepared->version, $cart->version);
             }
+            if ($cart->lastQuotedVersion !== null && $cart->lastQuotedVersion !== $cart->version) {
+                throw new CartChanged($cart->id, $cart->lastQuotedVersion, $cart->version);
+            }
 
-            $result = $place($command, $placement);
+            $at = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+            $freshQuote = $this->quoter->quoteCart($cart, $at)->quote;
+            $this->assertQuoteAcceptable($command, $cart, $freshQuote);
+
+            if ($cart->lastQuotedTermsHash !== null && $cart->lastQuotedTermsHash !== TermsV1::hashForQuote($cart, $freshQuote)) {
+                throw new QuoteChanged($command->expectedTotal, $freshQuote->total);
+            }
+
+            $freshPlacement = new Placement(
+                $cart,
+                $freshQuote,
+                $freshQuote->appliedPromotions(),
+                $placement->channel,
+                $placement->store,
+                $placement->customer,
+                $placement->generator,
+                $at,
+            );
+
+            $result = $place($command, $freshPlacement);
             $this->carts->convert($cart);
 
             return $result;
@@ -136,27 +162,7 @@ final readonly class OrderPlacement implements Checkout
         $at = new DateTimeImmutable('now', new DateTimeZone('UTC'));
         // The same calculation as `Carts::quote`, so the total the buyer accepted is the total checked here.
         $quote = $this->quoter->quoteCart($cart, $at)->quote;
-        $ships = false;
-
-        foreach ($quote->lines as $line) {
-            if (! $line->sellable->purchasable) {
-                throw new SellableNotPurchasable($line->sellable->ref, $line->sellable->unavailableReason); // CTX-01
-            }
-
-            $ships = $ships || $line->sellable->requiresShipping;
-        }
-
-        if ($ships && $cart->shippingAddress === null) {
-            throw new ShippingAddressRequired;
-        }
-
-        if ($ships && $this->config->requireDelivery && $quote->delivery === null) {
-            throw new DeliveryRequired($cart->id);
-        }
-
-        if (! $command->expectedTotal->equals($quote->total)) {
-            throw new QuoteChanged($command->expectedTotal, $quote->total);
-        }
+        $this->assertQuoteAcceptable($command, $cart, $quote);
 
         $channel = $this->channels->assertActive($cart->channel, $cart->currency);
 
@@ -170,6 +176,37 @@ final readonly class OrderPlacement implements Checkout
             $this->contributions->get(OrderNumberGenerator::KIND, $this->config->numberGenerator, OrderNumberGenerator::class),
             $at,
         );
+    }
+
+    /** @throws SellableNotPurchasable|ShippingAddressRequired|DeliveryRequired|QuoteChanged */
+    private function assertQuoteAcceptable(PlaceOrder $command, CartRow $cart, QuoteResult $quote): void
+    {
+        $ships = false;
+
+        foreach ($quote->lines as $line) {
+            if (! $line->sellable->purchasable) {
+                throw new SellableNotPurchasable($line->sellable->ref, $line->sellable->unavailableReason); // CTX-01
+            }
+
+            $ships = $ships || $line->sellable->requiresShipping;
+        }
+
+        $confirmedPickup = $quote->delivery !== null
+            && $quote->delivery->mode !== null
+            && $quote->delivery->mode->requiresPickupPoint()
+            && $quote->delivery->pickupPoint !== null;
+
+        if ($ships && ! $confirmedPickup && $cart->shippingAddress === null) {
+            throw new ShippingAddressRequired;
+        }
+
+        if ($ships && $this->config->requireDelivery && $quote->delivery === null) {
+            throw new DeliveryRequired($cart->id);
+        }
+
+        if (! $command->expectedTotal->equals($quote->total)) {
+            throw new QuoteChanged($command->expectedTotal, $quote->total);
+        }
     }
 
     /** @param  array<array-key, mixed>  $stored */

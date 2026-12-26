@@ -47,6 +47,9 @@ final readonly class CartRow
         public array $lines,
         public ?PickupPointDestination $pickupPoint = null,
         public array $deliveryGroups = [],
+        public ?int $lastQuotedVersion = null,
+        public ?string $lastQuotedTermsHash = null,
+        public bool $supportsQuoteTracking = false,
     ) {}
 
     /** The context of this cart at `$at`: channel, currency and locale are the cart's own, for good (CTX-01). */

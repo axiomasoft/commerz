@@ -15,7 +15,7 @@ use Packman\Schema\Data\Compiler\ConstraintNames;
 uses(RefreshDatabase::class);
 
 const SALES_TABLES = [
-    'carts', 'cart_lines', 'cart_placements', 'orders', 'order_groups', 'order_group_allocations',
+    'carts', 'cart_lines', 'cart_placements', 'checkout_offers', 'orders', 'order_groups', 'order_group_allocations',
     'order_lines', 'order_events',
     'order_changes', 'order_change_actions',
     'fulfillments', 'fulfillment_lines', 'fulfillment_orders', 'fulfillment_order_lines',

@@ -157,13 +157,23 @@ final class SalesCodec
 
     public static function deliveryToJson(DeliveryCharge $delivery): string
     {
-        return self::encode([
+        $payload = [
             'method_code' => $delivery->methodCode,
             'name' => $delivery->name,
             'carrier' => $delivery->carrier,
             'price_minor' => $delivery->price->amountMinor,
             'tax_included' => $delivery->taxIncluded,
-        ]);
+        ];
+
+        if ($delivery->mode !== null) {
+            $payload['mode'] = $delivery->mode->value;
+        }
+
+        if ($delivery->pickupPoint !== null) {
+            $payload['pickup_point'] = self::pickupPointArray($delivery->pickupPoint);
+        }
+
+        return self::encode($payload);
     }
 
     public static function deliveryFromJson(string $json, Currency $currency): DeliveryCharge
@@ -171,6 +181,8 @@ final class SalesCodec
         return self::guard('delivery', static function () use ($json, $currency): DeliveryCharge {
             $data = self::object($json);
             $included = $data['tax_included'] ?? null;
+            $modeRaw = self::nullableString($data, 'mode');
+            $pickupRaw = $data['pickup_point'] ?? null;
 
             return new DeliveryCharge(
                 self::string($data, 'method_code'),
@@ -178,6 +190,8 @@ final class SalesCodec
                 self::string($data, 'carrier'),
                 Money::ofMinor(self::int($data, 'price_minor'), $currency),
                 is_bool($included) ? $included : throw new LogicException("'tax_included' is not a boolean"),
+                $modeRaw === null ? null : DeliveryMode::from($modeRaw),
+                is_array($pickupRaw) ? self::pickupPointFromArray($pickupRaw) : null,
             );
         });
     }

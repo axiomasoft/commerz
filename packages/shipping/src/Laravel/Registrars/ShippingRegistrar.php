@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Commerz\Shipping\Laravel\Registrars;
 
+use Commerz\Ports\Delivery\Contracts\CheckedPickup;
 use Commerz\Ports\Delivery\Contracts\DeliveryOptions;
 use Commerz\Ports\Delivery\Contracts\ShipmentBooking;
 use Commerz\Ports\Privacy\Events\CustomerPersonalDataErased;
@@ -23,6 +24,7 @@ use Commerz\Shipping\Packing\Contracts\ParcelPacker;
 use Commerz\Shipping\Packing\Internal\WeightAndVolumeParcelPacker;
 use Commerz\Shipping\PickupPoints\Contracts\PickupPoints;
 use Commerz\Shipping\PickupPoints\Internal\DefaultPickupPoints;
+use Commerz\Shipping\PickupPoints\Internal\LocalCheckedPickup;
 use Commerz\Shipping\Plugins\ShippingPlugin;
 use Commerz\Shipping\Shipping;
 use Commerz\Shipping\Zones\Contracts\Zones;
@@ -62,6 +64,7 @@ final class ShippingRegistrar implements PackageRegistrar
         $app->singleton(ZoneShippingZoneQuotePort::class, DatabaseShippingOptions::class);
         $app->singleton(Bookings::class, DatabaseBookings::class);
         $app->singleton(PickupPoints::class, DefaultPickupPoints::class);
+        $app->singleton(CheckedPickup::class, LocalCheckedPickup::class);
         $app->singletonIf(ParcelPacker::class, WeightAndVolumeParcelPacker::class);
         // Plain singletons replace the kernel's `singletonIf` NoDelivery defaults.
         $app->singleton(DeliveryOptions::class, DatabaseShippingOptions::class);

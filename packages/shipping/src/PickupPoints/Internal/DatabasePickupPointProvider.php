@@ -82,11 +82,15 @@ final readonly class DatabasePickupPointProvider implements PickupPointProvider
 
     public function find(string $pointId, CommerceContext $context): ?PickupPoint
     {
-        $row = $this->db()->table($this->tables->table('shipping_pickup_points'))
-            ->where('status', PickupPointStatus::Active->value)
-            ->where('code', $pointId)
-            ->orderBy('provider')
-            ->first();
+        $query = $this->db()->table($this->tables->table('shipping_pickup_points'))
+            ->where('status', PickupPointStatus::Active->value);
+
+        if (str_contains($pointId, ':')) {
+            [$provider, $code] = explode(':', $pointId, 2);
+            $row = $query->where('provider', $provider)->where('code', $code)->first();
+        } else {
+            $row = $query->where('code', $pointId)->orderBy('provider')->first();
+        }
 
         return $row === null ? null : self::hydrateView($row)->toPickupPoint($context->locale);
     }

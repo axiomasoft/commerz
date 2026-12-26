@@ -10,6 +10,7 @@ use Commerz\Identity\SellableRef;
 use Commerz\Identity\Uuid7;
 use Commerz\Money\Money;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Pagination\Cursor;
 use Commerz\Pagination\Page;
@@ -58,6 +59,7 @@ final readonly class DatabaseStagedPrices implements StagedPrices
         private PriceWrites $writes,
         private StagedPriceOverlay $overlay,
         private QuotePipeline $quotes,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     #[Override]
@@ -181,6 +183,7 @@ final readonly class DatabaseStagedPrices implements StagedPrices
     public function publish(PublishStagedPrices $command): array
     {
         return $this->transactions->run(function () use ($command): array {
+            $this->termsGuard?->exclusive();
             $rows = $this->lockMatchingRows($command->batchCode, $command->stagedPriceIds, $command->priceList);
 
             if ($rows === []) {

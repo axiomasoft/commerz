@@ -9,6 +9,7 @@ use Commerz\Errors\InvalidCommand;
 use Commerz\Identity\Uuid7;
 use Commerz\Measures\LocalizedText;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Pagination\Cursor;
 use Commerz\Pagination\Page;
@@ -67,11 +68,13 @@ final readonly class DatabaseMethods implements Methods
         private Contributions $contributions,
         private RateCodec $codec,
         private MethodRows $rows,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function create(CreateMethod $command): MethodView
     {
         return $this->transactions->run(function () use ($command): MethodView {
+            $this->termsGuard?->exclusive();
             $this->assertCarrier($command->carrier);
             $stored = $this->encode($command->rates);
             $channels = self::unique($command->channels);
@@ -113,6 +116,7 @@ final readonly class DatabaseMethods implements Methods
     public function update(UpdateMethod $command): MethodView
     {
         return $this->transactions->run(function () use ($command): MethodView {
+            $this->termsGuard?->exclusive();
             $row = $this->lockActive($command->id);
             $changes = [];
 
@@ -145,6 +149,7 @@ final readonly class DatabaseMethods implements Methods
     public function setRates(SetMethodRates $command): MethodView
     {
         return $this->transactions->run(function () use ($command): MethodView {
+            $this->termsGuard?->exclusive();
             $this->lockActive($command->id);
             $stored = $this->encode($command->rates);
             $this->lockZones($command->rates);
@@ -163,6 +168,7 @@ final readonly class DatabaseMethods implements Methods
     public function assignChannels(AssignMethodChannels $command): MethodView
     {
         return $this->transactions->run(function () use ($command): MethodView {
+            $this->termsGuard?->exclusive();
             $this->lockActive($command->id);
             $channels = self::unique($command->channels);
 
@@ -182,6 +188,7 @@ final readonly class DatabaseMethods implements Methods
     public function unassignChannels(UnassignMethodChannels $command): MethodView
     {
         return $this->transactions->run(function () use ($command): MethodView {
+            $this->termsGuard?->exclusive();
             $this->lockActive($command->id);
 
             $removed = $this->db()->table($this->tables->table('shipping_method_channels'))
@@ -267,6 +274,7 @@ final readonly class DatabaseMethods implements Methods
     private function transition(MethodId $id, MethodStatus $target): MethodView
     {
         return $this->transactions->run(function () use ($id, $target): MethodView {
+            $this->termsGuard?->exclusive();
             $row = $this->lock($id);
             $current = MethodStatus::from(Rows::string($row, 'status'));
 

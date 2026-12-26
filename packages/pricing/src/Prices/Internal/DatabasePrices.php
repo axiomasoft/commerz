@@ -10,6 +10,7 @@ use Commerz\Errors\InvalidCommand;
 use Commerz\Identity\SellableRef;
 use Commerz\Money\Money;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Pagination\Cursor;
 use Commerz\Pagination\Page;
@@ -56,11 +57,13 @@ final readonly class DatabasePrices implements Prices
         private PriceWrites $writes,
         private DatabasePriceResolver $resolver,
         private ?PriceHistoryJournal $history = null,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function set(SetPrice $command): PriceView
     {
         return $this->transactions->run(function () use ($command): PriceView {
+            $this->termsGuard?->exclusive();
             $list = $this->writes->lockList($command->priceList);
             $id = $this->writes->upsert($list, $command);
 
@@ -85,6 +88,7 @@ final readonly class DatabasePrices implements Prices
         }
 
         return $this->transactions->run(function () use ($command): array {
+            $this->termsGuard?->exclusive();
             $list = $this->writes->lockList($command->priceList);
             $order = $command->prices;
             uasort($order, PriceWrites::compare(...));
@@ -109,6 +113,7 @@ final readonly class DatabasePrices implements Prices
     public function reschedule(ReschedulePrice $command): PriceView
     {
         return $this->transactions->run(function () use ($command): PriceView {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             $table = $this->tables->table('prices');
             $row = $db->table($table)->where('id', $command->price->value)->first()
@@ -176,6 +181,7 @@ final readonly class DatabasePrices implements Prices
     public function remove(RemovePrice $command): void
     {
         $this->transactions->run(function () use ($command): void {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             $table = $this->tables->table('prices');
             $row = $db->table($table)->where('id', $command->price->value)->lock('for no key update')->first();

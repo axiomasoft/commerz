@@ -8,6 +8,7 @@ use Commerz\Configuration\CommerzOptions;
 use Commerz\Identity\Uuid7;
 use Commerz\Money\Rate;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Ports\Delivery\Data\Address;
 use Commerz\Pricing\Common\Exceptions\DuplicateCode;
@@ -61,6 +62,7 @@ final readonly class DatabaseTaxes implements Taxes
         private Transactions $transactions,
         private CommittedEvents $events,
         private TaxZoneLookup $zones,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function defineClass(DefineTaxClass $command): TaxClassView
@@ -90,6 +92,7 @@ final readonly class DatabaseTaxes implements Taxes
     public function defineZone(DefineTaxZone $command): TaxZoneView
     {
         return $this->transactions->run(function () use ($command): TaxZoneView {
+            $this->termsGuard?->exclusive();
             $this->lockMembers();
             $db = $this->db();
             $id = Uuid7::generate();
@@ -116,6 +119,7 @@ final readonly class DatabaseTaxes implements Taxes
     public function setZoneMembers(SetTaxZoneMembers $command): TaxZoneView
     {
         return $this->transactions->run(function () use ($command): TaxZoneView {
+            $this->termsGuard?->exclusive();
             $this->lockMembers();
             $row = $this->zones->byCode($command->zone, 'for no key update') ?? throw new TaxZoneNotFound($command->zone);
             $id = Rows::string($row, 'id');
@@ -130,6 +134,7 @@ final readonly class DatabaseTaxes implements Taxes
     public function setRate(SetTaxRate $command): TaxRateView
     {
         return $this->transactions->run(function () use ($command): TaxRateView {
+            $this->termsGuard?->exclusive();
             $class = $this->classId($command->taxClass);
             $zone = Rows::string($this->zones->byCode($command->zone) ?? throw new TaxZoneNotFound($command->zone), 'id');
 
@@ -160,6 +165,7 @@ final readonly class DatabaseTaxes implements Taxes
     public function rescheduleRate(RescheduleTaxRate $command): TaxRateView
     {
         return $this->transactions->run(function () use ($command): TaxRateView {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             $table = $this->tables->table('tax_rates');
             $id = $command->rate->value;
@@ -203,6 +209,7 @@ final readonly class DatabaseTaxes implements Taxes
     public function removeRate(RemoveTaxRate $command): void
     {
         $this->transactions->run(function () use ($command): void {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             $table = $this->tables->table('tax_rates');
             $row = $db->table($table)->where('id', $command->rate->value)->lock('for no key update')->first();

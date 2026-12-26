@@ -26,12 +26,31 @@ final class PruneOperationsCommand extends Command
         $connection = $connections->connection($tables->connection());
         $days = $options->receiptTtlDays;
 
-        $receipts = $this->prune($connection, $tables->table('operation_receipts'), 'created_at', $days);
+        $receipts = $this->pruneReceipts($connection, $tables->table('operation_receipts'), $days);
         $messages = $this->prune($connection, $tables->table('outbox_messages'), 'delivered_at', $days);
 
         $this->components->info("Pruned {$receipts} receipts and {$messages} delivered outbox messages older than {$days} days.");
 
         return self::SUCCESS;
+    }
+
+    /** Protects successful confirmed-checkout receipts (and unknown confirm schemas) from TTL pruning. */
+    private function pruneReceipts(ConnectionInterface $connection, string $table, int $days): int
+    {
+        $total = 0;
+
+        do {
+            $deleted = $connection->delete(
+                "delete from {$table} where ctid in ("
+                ."select ctid from {$table} where created_at < now() - make_interval(days => ?) "
+                ."and not (scope = 'sales.confirm_offer.v1' and (result is null or result->>'status' = 'placed' or result->>'schema' is distinct from 'confirm_offer_receipt.v1')) "
+                .'limit ?)',
+                [$days, self::CHUNK],
+            );
+            $total += $deleted;
+        } while ($deleted === self::CHUNK);
+
+        return $total;
     }
 
     /** Deletes in chunks so a large backlog never holds one long lock. */

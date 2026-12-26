@@ -18,6 +18,7 @@ use Commerz\Catalog\Products\Exceptions\ProductArchived;
 use Commerz\Catalog\Products\Exceptions\ProductNotFound;
 use Commerz\Configuration\CommerzOptions;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Schema\Rows;
 use Commerz\Schema\TableNames;
@@ -44,11 +45,13 @@ final readonly class DatabaseListings implements Listings
         private Transactions $transactions,
         private CommittedEvents $events,
         private Channels $channels,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function publish(PublishProduct $command): ListingView
     {
         return $this->transactions->run(function () use ($command): ListingView {
+            $this->termsGuard?->exclusive();
             $product = $this->lockProduct($command->product);
 
             if (Rows::string($product, 'status') === ProductStatus::Archived->value) {
@@ -93,6 +96,7 @@ final readonly class DatabaseListings implements Listings
     public function unpublish(UnpublishProduct $command): ListingView
     {
         return $this->transactions->run(function () use ($command): ListingView {
+            $this->termsGuard?->exclusive();
             $this->lockProduct($command->product);
             $row = $this->row($command->product, $command->channel)
                 ?? throw new ListingNotFound($command->product->value, $command->channel->value);

@@ -54,9 +54,20 @@ final readonly class MethodPricer
             throw new InvalidCommand('parcel.value', "{$request->parcel->value->currency->code} differs from the context currency {$currency->code}", 'shipping.currency_mismatch');
         }
 
+        $destination = $request->destination;
+
+        if ($request->pickupPoint !== null && $this->pickupPoints !== null) {
+            try {
+                $freshPoint = $this->pickupPoints->find($request->pickupPoint->pointId, $request->context, $request->pickupPoint->provider);
+                $destination = $freshPoint->toDestination($request->pickupPoint->recipientName, $request->pickupPoint->recipientPhone)->toDeliveryAddress();
+            } catch (PickupPointNotFound) {
+                // Keep caller destination so candidate loading runs and priceMethod returns pickup_point_unavailable.
+            }
+        }
+
         $byMethod = [];
 
-        foreach ($this->candidates->load($request->context, $request->destination, $onlyMethodCode) as $candidate) {
+        foreach ($this->candidates->load($request->context, $destination, $onlyMethodCode) as $candidate) {
             $byMethod[$candidate->methodCode][] = $candidate;
         }
 
@@ -66,11 +77,14 @@ final readonly class MethodPricer
 
         ksort($byMethod, SORT_STRING);
 
-        return array_values(array_map(fn (array $candidates): PricedMethod => $this->priceMethod($request, $currency, $candidates), $byMethod));
+        return array_values(array_map(
+            fn (array $candidates): PricedMethod => $this->priceMethod($request, $currency, $candidates, $onlyMethodCode !== null),
+            $byMethod,
+        ));
     }
 
     /** @param  non-empty-list<CandidateRate>  $candidates  the tariffs of one method */
-    private function priceMethod(DeliveryRequest $request, Currency $currency, array $candidates): PricedMethod
+    private function priceMethod(DeliveryRequest $request, Currency $currency, array $candidates, bool $selectedMethod = false): PricedMethod
     {
         $method = $candidates[0];
         $verdict = fn (string $verdict, string $message, ?CandidateRate $rate = null): PricedMethod => new PricedMethod(
@@ -94,11 +108,36 @@ final readonly class MethodPricer
             return $verdict('mode_mismatch', "the method delivers via {$method->mode->value}, not {$request->mode->value}");
         }
 
-        if ($method->mode->requiresPickupPoint() && $request->pickupPoint !== null && $this->pickupPoints !== null) {
-            try {
-                $this->pickupPoints->validateSelection($request->pickupPoint, $request->parcel, $request->context);
-            } catch (PickupPointNotFound|PickupPointOversized $e) {
-                return $verdict('pickup_point_unavailable', $e->getMessage());
+        $validatedDestination = null;
+
+        if ($method->mode->requiresPickupPoint()) {
+            if ($request->pickupPoint === null) {
+                if ($selectedMethod) {
+                    return $verdict('pickup_point_required', "method '{$method->methodCode}' requires a pickup point");
+                }
+            } else {
+                if ($request->pickupPoint->mode !== $method->mode) {
+                    return $verdict('mode_mismatch', "pickup point mode '{$request->pickupPoint->mode->value}' does not match method mode '{$method->mode->value}'");
+                }
+
+                if ($this->pickupPoints === null) {
+                    return $verdict('pickup_point_unavailable', 'pickup point validation service is unavailable');
+                }
+
+                try {
+                    $validatedPoint = $this->pickupPoints->validateSelection($request->pickupPoint, $request->parcel, $request->context);
+                } catch (PickupPointNotFound|PickupPointOversized $e) {
+                    return $verdict('pickup_point_unavailable', $e->getMessage());
+                }
+
+                if ($validatedPoint->mode !== $method->mode) {
+                    return $verdict('mode_mismatch', "pickup point '{$validatedPoint->provider}:{$validatedPoint->id}' supports {$validatedPoint->mode->value}, not {$method->mode->value}");
+                }
+
+                $validatedDestination = $validatedPoint->toDestination(
+                    $request->pickupPoint->recipientName,
+                    $request->pickupPoint->recipientPhone,
+                );
             }
         }
 
@@ -165,6 +204,7 @@ final readonly class MethodPricer
             $rate->etaDays,
             $free,
             $method->mode,
+            $validatedDestination,
         );
     }
 }

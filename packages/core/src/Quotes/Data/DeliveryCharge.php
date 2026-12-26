@@ -6,6 +6,8 @@ namespace Commerz\Quotes\Data;
 
 use Commerz\Errors\InvalidCommand;
 use Commerz\Money\Money;
+use Commerz\Ports\Delivery\Data\PickupPointDestination;
+use Commerz\Ports\Delivery\Enums\DeliveryMode;
 use Packman\Attributes\Api;
 
 /** The priced delivery method, before delivery adjustments and taxes. */
@@ -18,6 +20,8 @@ final readonly class DeliveryCharge
         public string $carrier,
         public Money $price,
         public bool $taxIncluded = false,
+        public ?DeliveryMode $mode = null,
+        public ?PickupPointDestination $pickupPoint = null,
     ) {
         if ($price->isNegative()) {
             throw new InvalidCommand('price', 'must not be negative', 'quotes.invalid_delivery');

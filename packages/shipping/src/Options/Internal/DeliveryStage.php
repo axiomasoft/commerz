@@ -67,6 +67,8 @@ final readonly class DeliveryStage implements QuoteStage
             $selection->address,
             new Parcel($selection->parcel->weightGrams, self::goods($state), $selection->parcel->lengthMm, $selection->parcel->widthMm, $selection->parcel->heightMm),
             array_map(static fn (QuoteLine $line): SellableRef => $line->sellable->ref, $shipped),
+            $selection->pickupPoint,
+            $selection->mode,
         );
 
         $method = $this->container->make(MethodPricer::class)->price($request, $selection->methodCode)[0]
@@ -87,6 +89,8 @@ final readonly class DeliveryStage implements QuoteStage
             $method->carrier,
             $method->price,
             $method->taxIncluded,
+            $method->mode,
+            $method->pickupPoint,
         ));
     }
 

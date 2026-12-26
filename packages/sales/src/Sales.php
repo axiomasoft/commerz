@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Commerz\Sales;
 
 use Commerz\Sales\Carts\Contracts\Carts;
+use Commerz\Sales\Carts\Contracts\ConditionalCartChanges;
 use Commerz\Sales\Checkout\Contracts\Checkout;
+use Commerz\Sales\Checkout\Contracts\ConfirmedCheckout;
 use Commerz\Sales\Exchanges\Contracts\Exchanges;
 use Commerz\Sales\Fulfillments\Contracts\FulfillmentOrders;
 use Commerz\Sales\Fulfillments\Contracts\Fulfillments;
@@ -33,9 +35,19 @@ final readonly class Sales
         return $this->container->make(Carts::class);
     }
 
+    public function conditionalCartChanges(): ConditionalCartChanges
+    {
+        return $this->container->make(ConditionalCartChanges::class);
+    }
+
     public function checkout(): Checkout
     {
         return $this->container->make(Checkout::class);
+    }
+
+    public function confirmedCheckout(): ConfirmedCheckout
+    {
+        return $this->container->make(ConfirmedCheckout::class);
     }
 
     public function orders(): Orders

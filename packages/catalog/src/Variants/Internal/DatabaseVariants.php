@@ -46,6 +46,7 @@ use Commerz\Errors\InvalidCommand;
 use Commerz\Identity\SellableRef;
 use Commerz\Identity\Uuid7;
 use Commerz\Operations\Contracts\CommittedEvents;
+use Commerz\Operations\Contracts\SaleTermsGuard;
 use Commerz\Operations\Contracts\Transactions;
 use Commerz\Outbox\Contracts\Outbox;
 use Commerz\Outbox\Data\IntegrationEvent;
@@ -93,6 +94,7 @@ final readonly class DatabaseVariants implements Variants
         private BatchAttributeProcessor $batchAttributes,
         private Outbox $outbox,
         private Clock $clock,
+        private ?SaleTermsGuard $termsGuard = null,
     ) {}
 
     public function create(CreateVariant $command): VariantView
@@ -247,6 +249,7 @@ final readonly class DatabaseVariants implements Variants
     public function update(UpdateVariant $command): VariantView
     {
         return $this->transactions->run(function () use ($command): VariantView {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             [, $row] = $this->lockVariant($command->variant, writable: true);
             $changes = [];
@@ -295,6 +298,7 @@ final readonly class DatabaseVariants implements Variants
     public function setAttributes(SetVariantAttributes $command): VariantView
     {
         return $this->transactions->run(function () use ($command): VariantView {
+            $this->termsGuard?->exclusive();
             [$product, $row] = $this->lockVariant($command->variant, writable: true);
 
             $this->writer->write(
@@ -341,6 +345,7 @@ final readonly class DatabaseVariants implements Variants
         }
 
         return $this->transactions->run(function () use ($command): UpsertVariantsResult {
+            $this->termsGuard?->exclusive();
             $db = $this->db();
             $isPg = $db instanceof Connection && $db->getDriverName() === 'pgsql';
             $variantsTable = $this->tables->table('variants');
@@ -788,6 +793,7 @@ final readonly class DatabaseVariants implements Variants
     private function changeStatus(VariantId $id, VariantStatus $status): VariantView
     {
         return $this->transactions->run(function () use ($id, $status): VariantView {
+            $this->termsGuard?->exclusive();
             // Restoring brings a combination back into the catalog: not on an archived product.
             [, $row] = $this->lockVariant($id, writable: $status === VariantStatus::Active);
 
