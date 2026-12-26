@@ -1,5 +1,5 @@
 name: Set up PHP and Composer
-description: Install PHP, restore the Composer download cache, and install the locked root. Packman must already be checked out beside the workspace.
+description: Install PHP, restore the Composer download cache, and install dependencies. Packman must already be checked out beside the workspace.
 
 inputs:
   php-version:
@@ -11,9 +11,15 @@ inputs:
   coverage:
     description: Coverage driver
     default: none
+  ini-values:
+    description: Optional comma-separated php.ini overrides
+    default: ""
   install:
-    description: Run composer install for the root lockfile
+    description: Run composer install/update for the root workspace
     default: "true"
+  dependency-mode:
+    description: Dependency resolution mode (locked or lowest)
+    default: locked
 
 runs:
   using: composite
@@ -24,6 +30,7 @@ runs:
         php-version: ${{ inputs.php-version }}
         extensions: ${{ inputs.extensions }}
         coverage: ${{ inputs.coverage }}
+        ini-values: ${{ inputs.ini-values }}
         tools: composer:v2
 
     - name: Composer cache directory
@@ -35,10 +42,15 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.composer-cache.outputs.dir }}
-        key: composer-${{ runner.os }}-php${{ inputs.php-version }}-${{ hashFiles('composer.lock', 'packages/*/composer.json') }}
+        key: composer-${{ runner.os }}-php${{ inputs.php-version }}-${{ inputs.dependency-mode }}-${{ hashFiles('composer.lock', 'packages/*/composer.json') }}
         restore-keys: composer-${{ runner.os }}-php${{ inputs.php-version }}-
 
     - name: Install locked dependencies
-      if: inputs.install == 'true'
+      if: inputs.install == 'true' && inputs.dependency-mode == 'locked'
       shell: bash
       run: composer install --prefer-dist --no-interaction --no-progress
+
+    - name: Install lowest compatible dependencies
+      if: inputs.install == 'true' && inputs.dependency-mode == 'lowest'
+      shell: bash
+      run: composer update --prefer-lowest --prefer-dist --no-interaction --no-progress

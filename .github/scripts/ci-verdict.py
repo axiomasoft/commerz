@@ -13,7 +13,7 @@ import sys
 
 needs = json.loads(os.environ["NEEDS"])
 code = (needs.get("changes") or {}).get("outputs", {}).get("code")
-always = {"changes", "docs", "ci-gate"}
+always = {"changes", "workflow-security", "docs", "ci-gate"}
 php_lanes = set(needs) - always
 errors: list[str] = []
 if code not in {"true", "false"}:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Consumer install smoke: installs the 0.1.0 composer archives into a fresh Laravel 13 app, without the monorepo.
-# Run under PHP 8.4: ./bin/php84 bash scripts/test-consumer-install.sh
+# Run under PHP 8.5 or 8.6: bash scripts/test-consumer-install.sh
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -35,8 +35,8 @@ guard_work_dir() {
 }
 
 php_version_ok() {
-  php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 4 ? 0 : 1);' \
-    || die "PHP 8.4 required (run under ./bin/php84), got $(php -r 'echo PHP_VERSION;')"
+  php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION >= 5 && PHP_MINOR_VERSION <= 6 ? 0 : 1);' \
+    || die "PHP 8.5 or 8.6 required, got $(php -r 'echo PHP_VERSION;')"
 }
 
 admin_sql() {

@@ -1,23 +1,33 @@
-# Quality, the supported PHP versions, and PostgreSQL on the floor and the
-# current major. A docs-only change skips the PHP lanes. The ci-gate job is the
-# required check.
+# Multi-stage CI pipeline for Commerz: triage & workflow security, parallel
+# quality/static/arch/security gates, PHP 8.5/8.6 + PostgreSQL 16/19 test
+# matrices, load-bench verification, consumer install smoke, documentation site,
+# and the required ci-gate verdict. No nightly schedules and no Dependabot.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: '0 4 * * 1'
   workflow_dispatch:
+    inputs:
+      bench_tier:
+        description: Benchmark tier for the performance lane
+        type: choice
+        options: [smoke, mini, ci]
+        default: mini
 
 permissions: {}
+
+defaults:
+  run:
+    shell: bash
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Stage 0: path triage & workflow supply-chain security.
   changes:
     name: Changes
     runs-on: ubuntu-24.04
@@ -59,12 +69,32 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           printf '### Changes\n\nPHP lanes run: %s\n' "$code" >> "$GITHUB_STEP_SUMMARY"
 
-  quality:
-    name: Quality
-    needs: changes
+  workflow-security:
+    name: Workflow security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify action pins, privileges, and policy
+        run: python3 scripts/check-workflow-pins.py
+      - name: Audit workflows with zizmor
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/security-tools.sh zizmor -- --strict-collection --persona=pedantic --min-severity=medium .github/workflows/ .github/actions/
+
+  # Stage 1: fast parallel quality, analysis, architecture, and security gates.
+  code-style:
+    name: Code style & manifests
+    needs:
+      - changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -78,8 +108,6 @@ jobs:
         uses: ./.github/actions/setup-php
         with:
           php-version: '8.6'
-      - name: Composer audit
-        run: env -u COMPOSER_NO_AUDIT composer audit --locked
       - name: Strict validation of every installing root
         run: |
           for manifest in composer.json packages/*/composer.json; do
@@ -87,26 +115,121 @@ jobs:
           done
       - name: Pint
         run: composer lint:check
-      - name: PHPStan
-        run: composer analyse
       - name: Rector
-        run: composer refactor:check
         env:
           COMPOSER_PROCESS_TIMEOUT: '0'
+        run: composer refactor:check
+
+  static-analysis:
+    name: Static analysis (PHPStan)
+    needs:
+      - changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Packman
+        uses: ./.github/actions/setup-packman
+      - name: Set up PHP
+        uses: ./.github/actions/setup-php
+        with:
+          php-version: '8.6'
+      - name: PHPStan
+        run: composer analyse
+
+  architecture-and-contracts:
+    name: Architecture & contracts
+    needs:
+      - changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Packman
+        uses: ./.github/actions/setup-packman
+      - name: Set up PHP
+        uses: ./.github/actions/setup-php
+        with:
+          php-version: '8.6'
       - name: Packman gate
         run: composer gate
+      - name: Architecture tests
+        run: composer test:arch
       - name: API manifest
         run: composer api:check
+      - name: Error codes
+        run: composer error-codes
+      - name: Config schema
+        run: composer config-schema
       - name: Generated reference
         run: composer docs:reference -- --check
       - name: Agent docs
         run: composer ai:sync
 
-  tests:
-    name: Tests (PHP ${{ matrix.php }})
+  security:
+    name: Security & supply chain
     needs:
       - changes
-      - quality
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set up Packman
+        uses: ./.github/actions/setup-packman
+      - name: Set up PHP
+        uses: ./.github/actions/setup-php
+        with:
+          php-version: '8.6'
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - name: Composer audit
+        run: env -u COMPOSER_NO_AUDIT composer audit --locked --abandoned=fail --format=plain
+      - name: License policy
+        run: php scripts/license-policy.php
+      - name: Composer plugin & script policy
+        run: php scripts/composer-policy.php
+      - name: OSV lockfile scan
+        run: bash scripts/security-tools.sh osv-scanner -- scan source --lockfile=composer.lock --lockfile=docs/package-lock.json
+      - name: Gitleaks worktree scan
+        run: bash scripts/security-tools.sh gitleaks -- dir --no-banner --redact --ignore-gitleaks-allow --timeout 600 --config=.gitleaks.toml .
+      - name: Gitleaks history scan
+        run: |
+          test "$(git rev-parse --is-shallow-repository)" = false
+          bash scripts/security-tools.sh gitleaks -- git --no-banner --redact --ignore-gitleaks-allow --timeout 600 --config=.gitleaks.toml --log-opts="--all --full-history --diff-merges=first-parent" .
+      - name: Docs npm audit
+        run: npm ci --prefix docs --ignore-scripts && npm audit --prefix docs --audit-level=high
+
+  # Stage 2: test matrices, 1M-scale load benchmark, and consumer install smoke.
+  tests:
+    name: Tests (PHP ${{ matrix.php }}, ${{ matrix.dependency_mode || 'locked' }})
+    needs:
+      - changes
+      - code-style
+      - static-analysis
+      - architecture-and-contracts
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -118,6 +241,9 @@ jobs:
         php:
           - '8.5'
           - '8.6'
+        include:
+          - php: '8.5'
+            dependency_mode: lowest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -129,14 +255,17 @@ jobs:
         uses: ./.github/actions/setup-php
         with:
           php-version: ${{ matrix.php }}
+          dependency-mode: ${{ matrix.dependency_mode || 'locked' }}
       - name: Tests
         run: composer test
 
   tests-pg:
-    name: PostgreSQL ${{ matrix.postgres }}
+    name: PostgreSQL ${{ matrix.postgres }} (PHP ${{ matrix.php }})
     needs:
       - changes
-      - quality
+      - code-style
+      - static-analysis
+      - architecture-and-contracts
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -148,6 +277,11 @@ jobs:
         postgres:
           - '16'
           - '19'
+        php:
+          - '8.6'
+        include:
+          - postgres: '16'
+            php: '8.5'
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -183,15 +317,79 @@ jobs:
       - name: Set up PHP
         uses: ./.github/actions/setup-php
         with:
-          php-version: '8.6'
+          php-version: ${{ matrix.php }}
       - name: PostgreSQL tests
         run: composer test:pg
+
+  performance:
+    name: Load benchmark (PostgreSQL 19, PHP 8.6)
+    needs:
+      - changes
+      - code-style
+      - static-analysis
+      - architecture-and-contracts
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_DB: commerz_bench
+          POSTGRES_USER: commerz
+          POSTGRES_PASSWORD: commerz
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U commerz -d commerz_bench"
+          --health-interval 3s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      BENCH_DB_HOST: 127.0.0.1
+      BENCH_DB_PORT: 54329
+      BENCH_DB_DATABASE: commerz_bench
+      BENCH_DB_USERNAME: commerz
+      BENCH_DB_PASSWORD: commerz
+      BENCH_TIER: ${{ inputs.bench_tier || 'mini' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Packman
+        uses: ./.github/actions/setup-packman
+      - name: Set up PHP
+        uses: ./.github/actions/setup-php
+        with:
+          php-version: '8.6'
+          ini-values: opcache.enable_cli=1, memory_limit=1G
+      - name: Run benchmark with EXPLAIN verification
+        run: php bench/bin/run.php --tier="$BENCH_TIER" --driver=pgsql --explain --out=build/bench
+      - name: Append benchmark summary
+        if: always()
+        run: |
+          shopt -s nullglob
+          for report in build/bench/*.md; do
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-${{ github.sha }}-${{ github.run_attempt }}
+          path: build/bench/
+          if-no-files-found: ignore
 
   consumer:
     name: Consumer install (PHP 8.5, PostgreSQL 16)
     needs:
       - changes
-      - quality
+      - code-style
+      - static-analysis
+      - architecture-and-contracts
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -233,9 +431,11 @@ jobs:
       - name: Consumer install
         run: bash scripts/test-consumer-install.sh
 
+  # Documentation lane: runs on every PR and push.
   docs:
     name: Documentation site
-    needs: changes
+    needs:
+      - changes
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -251,6 +451,10 @@ jobs:
         uses: ./.github/actions/setup-php
         with:
           php-version: '8.6'
+      - name: Docs language gate
+        run: bash scripts/docs-language-gate.sh
+      - name: Docs PHP version gate
+        run: bash scripts/docs-php-version-gate.sh
       - name: Generated reference
         run: composer docs:reference -- --check
       - name: Set up Node
@@ -264,13 +468,19 @@ jobs:
           npm ci --prefix docs
           npm run docs:build --prefix docs
 
+  # Stage 3: required aggregating gate.
   ci-gate:
     name: CI gate
     needs:
       - changes
-      - quality
+      - workflow-security
+      - code-style
+      - static-analysis
+      - architecture-and-contracts
+      - security
       - tests
       - tests-pg
+      - performance
       - consumer
       - docs
     if: always()
