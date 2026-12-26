@@ -7,6 +7,11 @@ includes:
 
 parameters:
     tmpDir: build/phpstan
+    checkBenevolentUnionTypes: true
+    checkImplicitMixed: true
+    checkTooWideReturnTypesInProtectedAndPublicMethods: true
+    checkUninitializedProperties: true
+    treatPhpDocTypesAsCertain: true
     scanFiles:
         - vendor/pestphp/pest/src/Functions.php
     excludePaths:
@@ -34,5 +39,7 @@ parameters:
         - packages/b2b/tests
         - packages/testkit/src
         - packages/testkit/tests
+        - bench/src
+        - bench/bin
         - tests
         - scripts

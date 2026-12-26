@@ -85,6 +85,7 @@ use Illuminate\Support\Facades\DB;
 use Packman\Plugins\Contracts\Registry\ExtensionPlugin;
 use Packman\Plugins\Data\Plugin\PluginManifest;
 use Packman\Plugins\Laravel\PluginRegistrar;
+use Pdo\Sqlite;
 
 final class SlsRmaSqliteConnection extends SQLiteConnection
 {
@@ -605,8 +606,11 @@ beforeEach(function (): void {
     $this->commerce->delivery->offer(new DeliveryOption('courier', 'Courier', Money::of('250.00', 'RUB'), 'cdek', 2));
 
     $pdo = $db->getPdo();
-    $pdo->sqliteCreateFunction('hashtext', static fn (string $key): int => crc32($key));
-    $pdo->sqliteCreateFunction('pg_advisory_xact_lock', static fn (int $_): int => 1);
+    if (! $pdo instanceof Sqlite) {
+        throw new RuntimeException('Expected SQLite PDO instance.');
+    }
+    $pdo->createFunction('hashtext', static fn (string $key): int => crc32($key));
+    $pdo->createFunction('pg_advisory_xact_lock', static fn (int $_): int => 1);
 
     // Open ambient transaction so DatabaseTransactions::run uses savepoints on SQLite
     $db->beginTransaction();

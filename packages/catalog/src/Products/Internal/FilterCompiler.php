@@ -20,6 +20,7 @@ use Commerz\Errors\InvalidCommand;
 use Commerz\Schema\Rows;
 use Commerz\Schema\TableNames;
 use Illuminate\Database\Connection;
+use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\ConnectionResolverInterface;
 use Illuminate\Database\Query\Builder;
 use Packman\Attributes\Internal;
@@ -52,16 +53,54 @@ final readonly class FilterCompiler
      */
     public function compile(array $filters): ?array
     {
+        $db = $this->connections->connection($this->config->connection);
         $attributeFilters = array_values(array_filter($filters, static fn (object $f): bool => $f instanceof AttributeFilter));
-        $variantFilters = array_values(array_filter($filters, static fn (object $f): bool => $f instanceof VariantFilter));
         $definitions = $this->attributes->read(array_map(static fn (AttributeFilter $f): string => $f->attribute, $attributeFilters));
+        $isPg = $db instanceof Connection && $db->getDriverName() === 'pgsql';
+
+        return $this->compileWithDefinitions($db, $filters, $definitions, $isPg);
+    }
+
+    /**
+     * Compiles filters using preloaded attribute definitions (shared by `ProductQuery` and `PgCatalogSearch`).
+     *
+     * @param  list<AttributeFilter|VariantFilter>  $filters
+     * @param  array<string, StoredAttribute>  $definitions
+     * @return list<Closure(Builder): void>|null conditions on the variant query; null when no variant can match
+     *
+     * @throws AttributeNotFound|AttributeNotFilterable|InvalidAttributeValue|InvalidCommand
+     */
+    public function compileWithDefinitions(
+        ConnectionInterface $db,
+        array $filters,
+        array $definitions,
+        bool $isPg,
+    ): ?array {
+        $attributeFilters = [];
+        $variantFilters = [];
+
+        foreach ($filters as $filter) {
+            if ($filter instanceof AttributeFilter) {
+                $attributeFilters[] = $filter;
+            } else {
+                $variantFilters[] = $filter;
+            }
+        }
+
         $conditions = [];
 
         foreach ($attributeFilters as $filter) {
-            array_push($conditions, ...$this->attribute($filter, $definitions[$filter->attribute] ?? throw new AttributeNotFound($filter->attribute)));
+            array_push(
+                $conditions,
+                ...$this->attribute(
+                    $filter,
+                    $definitions[$filter->attribute] ?? throw new AttributeNotFound($filter->attribute),
+                    $isPg,
+                ),
+            );
         }
 
-        $values = $this->optionValues($variantFilters);
+        $values = $this->optionValues($db, $variantFilters);
 
         if ($values === null) {
             return null;
@@ -71,7 +110,7 @@ final readonly class FilterCompiler
 
         foreach ($values as $value) {
             $conditions[] = static function (Builder $v) use ($variantValues, $value): void {
-                $v->whereExists(static fn (Builder $x) => $x->selectRaw('1')
+                $v->whereExists(static fn (Builder $x): Builder => $x->selectRaw('1')
                     ->from($variantValues.' as x')
                     ->whereColumn('x.variant_id', 'v.id')
                     ->where('x.option_value_id', $value));
@@ -81,8 +120,39 @@ final readonly class FilterCompiler
         return $conditions;
     }
 
+    /**
+     * Facts of one filter value, normalized by the attribute's type exactly like a written value. A multi-valued type
+     * (multi_enum) refuses a single code; the code is then taken as a one-element list.
+     *
+     * @return non-empty-list<IndexFact>
+     */
+    public function normalizeFacts(AttributeType $type, StoredAttribute $definition, mixed $input): array
+    {
+        try {
+            $value = $type->normalize($input, $definition->definition);
+        } catch (InvalidAttributeValue $e) {
+            if (is_array($input)) {
+                throw $e;
+            }
+
+            try {
+                $value = $type->normalize([$input], $definition->definition);
+            } catch (InvalidAttributeValue) {
+                throw $e;
+            }
+        }
+
+        $facts = $type->index($value, $definition->definition);
+
+        if ($facts === []) {
+            throw new InvalidCommand('filters', "the value of '{$definition->definition->code}' gives nothing to filter by", 'catalog.invalid_filter');
+        }
+
+        return $facts;
+    }
+
     /** @return list<Closure(Builder): void> */
-    private function attribute(AttributeFilter $filter, StoredAttribute $definition): array
+    private function attribute(AttributeFilter $filter, StoredAttribute $definition, bool $pgsql): array
     {
         if (! $definition->projected()) {
             throw new AttributeNotFilterable($filter->attribute);
@@ -93,8 +163,6 @@ final readonly class FilterCompiler
         if (! in_array($filter->operator, $type->operators(), true)) {
             throw new InvalidCommand('filters', "'{$filter->attribute}' does not support the {$filter->operator->value} filter", 'catalog.unsupported_filter');
         }
-
-        $pgsql = $this->isPgsql();
 
         if ($definition->type === 'text') {
             return [$this->text($filter, $type, $definition, $pgsql)];
@@ -107,11 +175,13 @@ final readonly class FilterCompiler
                     [$column, $value] = self::column($fact);
                     if ($pgsql) {
                         $i->whereRaw("i.{$column} = ?::".self::CASTS[$column], [$value]);
+                    } elseif ($column === 'num') {
+                        $i->whereRaw('cast(i.num as numeric) = cast(? as numeric)', [$value]);
                     } else {
                         $i->where("i.{$column}", self::sqliteBind($column, $value));
                     }
                 }),
-                $this->facts($type, $definition, $filter->values[0]),
+                $this->normalizeFacts($type, $definition, $filter->values[0]),
             ),
             FilterOperator::In => [$this->exists($definition, $this->any($type, $definition, $filter->values, $pgsql))],
             FilterOperator::Range => [$this->exists($definition, $this->range($type, $definition, $filter->values[0], $filter->values[1] ?? null, $pgsql))],
@@ -146,7 +216,7 @@ final readonly class FilterCompiler
                             [mb_substr($value, 0, 255), $filter->attribute, $filter->attribute, $filter->attribute, $value],
                         );
                     } else {
-                        $path = '$.'.$filter->attribute;
+                        $path = '$."'.str_replace('"', '\\"', $filter->attribute).'"';
                         $any->orWhereRaw(
                             '(i.term = ? and (case when i.variant_id is null then json_extract(p.attributes, ?) else coalesce(json_extract(v.attributes, ?), json_extract(p.attributes, ?)) end) = ?)',
                             [mb_substr($value, 0, 255), $path, $path, $path, $value],
@@ -166,7 +236,7 @@ final readonly class FilterCompiler
         $byColumn = [];
 
         foreach ($values as $input) {
-            foreach ($this->facts($type, $definition, $input) as $fact) {
+            foreach ($this->normalizeFacts($type, $definition, $input) as $fact) {
                 [$column, $value] = self::column($fact);
                 $byColumn[$column][$value] = $value;
             }
@@ -175,13 +245,17 @@ final readonly class FilterCompiler
         return static function (Builder $i) use ($byColumn, $pgsql): void {
             $i->where(static function (Builder $any) use ($byColumn, $pgsql): void {
                 foreach ($byColumn as $column => $columnValues) {
+                    $bound = array_values($columnValues);
                     if ($pgsql) {
-                        $placeholders = implode(', ', array_fill(0, count($columnValues), '?::'.self::CASTS[$column]));
-                        $any->orWhereRaw("i.{$column} in ({$placeholders})", array_values($columnValues));
+                        $placeholders = implode(', ', array_fill(0, count($bound), '?::'.self::CASTS[$column]));
+                        $any->orWhereRaw("i.{$column} in ({$placeholders})", $bound);
+                    } elseif ($column === 'num') {
+                        $placeholders = implode(', ', array_fill(0, count($bound), 'cast(? as numeric)'));
+                        $any->orWhereRaw("cast(i.num as numeric) in ({$placeholders})", $bound);
                     } else {
                         $any->orWhereIn(
                             "i.{$column}",
-                            array_map(static fn (string $v): string|int => self::sqliteBind($column, $v), array_values($columnValues)),
+                            array_map(static fn (string $v): string|int => self::sqliteBind($column, $v), $bound),
                         );
                     }
                 }
@@ -199,7 +273,7 @@ final readonly class FilterCompiler
                 continue;
             }
 
-            $facts = $this->facts($type, $definition, $input);
+            $facts = $this->normalizeFacts($type, $definition, $input);
             [$column, $value] = count($facts) === 1 ? self::column($facts[0]) : [null, ''];
 
             if ($column !== 'num' && $column !== 'day') {
@@ -222,13 +296,6 @@ final readonly class FilterCompiler
         };
     }
 
-    private function isPgsql(): bool
-    {
-        $db = $this->connections->connection($this->config->connection);
-
-        return $db instanceof Connection && $db->getDriverName() === 'pgsql';
-    }
-
     private static function sqliteBind(string $column, string $value): string|int
     {
         return $column === 'flag' ? ($value === 'true' ? 1 : 0) : $value;
@@ -237,6 +304,9 @@ final readonly class FilterCompiler
     /**
      * The condition "the variant has a fact of the attribute matching `$match`"; a product-level fact
      * (`variant_id is null`) belongs to every variant of its product.
+     *
+     * Correlates against `v.product_id` (not grandparent `p.id`) so PostgreSQL decorrelates nested EXISTS into
+     * Parallel Hash Semi Joins over the partial covering indexes instead of 1M correlated subplan loops.
      *
      * @param  Closure(Builder): void  $match
      * @return Closure(Builder): void
@@ -250,42 +320,11 @@ final readonly class FilterCompiler
                 $i->selectRaw('1')
                     ->from($index.' as i')
                     ->where('i.attribute_id', $definition->id)
-                    ->whereColumn('i.product_id', 'p.id')
-                    ->where(static fn (Builder $owner) => $owner->whereNull('i.variant_id')->orWhereColumn('i.variant_id', 'v.id'));
+                    ->whereColumn('i.product_id', 'v.product_id')
+                    ->where(static fn (Builder $owner): Builder => $owner->whereNull('i.variant_id')->orWhereColumn('i.variant_id', 'v.id'));
                 $match($i);
             });
         };
-    }
-
-    /**
-     * Facts of one filter value, normalized by the attribute's type exactly like a written value. A multi-valued type
-     * (multi_enum) refuses a single code; the code is then taken as a one-element list.
-     *
-     * @return non-empty-list<IndexFact>
-     */
-    private function facts(AttributeType $type, StoredAttribute $definition, mixed $input): array
-    {
-        try {
-            $value = $type->normalize($input, $definition->definition);
-        } catch (InvalidAttributeValue $e) {
-            if (is_array($input)) {
-                throw $e;
-            }
-
-            try {
-                $value = $type->normalize([$input], $definition->definition);
-            } catch (InvalidAttributeValue) {
-                throw $e;
-            }
-        }
-
-        $facts = $type->index($value, $definition->definition);
-
-        if ($facts === []) {
-            throw new InvalidCommand('filters', "the value of '{$definition->definition->code}' gives nothing to filter by", 'catalog.invalid_filter');
-        }
-
-        return $facts;
     }
 
     /** @return array{0: key-of<self::CASTS>, 1: string} the projection column of a fact and its value as a binding */
@@ -307,7 +346,7 @@ final readonly class FilterCompiler
      * @param  list<VariantFilter>  $filters
      * @return list<string>|null
      */
-    private function optionValues(array $filters): ?array
+    private function optionValues(ConnectionInterface $db, array $filters): ?array
     {
         $pairs = [];
 
@@ -321,12 +360,11 @@ final readonly class FilterCompiler
             return [];
         }
 
-        $rows = $this->connections->connection($this->config->connection)
-            ->table($this->tables->table('options').' as o')
+        $rows = $db->table($this->tables->table('options').' as o')
             ->join($this->tables->table('option_values').' as ov', 'ov.option_id', '=', 'o.id')
             ->where(static function (Builder $any) use ($pairs): void {
                 foreach ($pairs as [$option, $value]) {
-                    $any->orWhere(static fn (Builder $pair) => $pair->where('o.code', $option)->where('ov.code', $value));
+                    $any->orWhere(static fn (Builder $pair): Builder => $pair->where('o.code', $option)->where('ov.code', $value));
                 }
             })
             ->select('o.code as option', 'ov.code as value', 'ov.id')

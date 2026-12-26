@@ -49,6 +49,7 @@ use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Schema;
+use LogicException;
 use Orchestra\Testbench\TestCase;
 use PHPUnit\Framework\Attributes\Test;
 use RuntimeException;
@@ -60,7 +61,12 @@ use RuntimeException;
  */
 final class PaymentCollectionsEndToEndTest extends TestCase
 {
-    private InMemoryStoredValueTender $storedValue;
+    private ?InMemoryStoredValueTender $storedValue = null;
+
+    private function storedValue(): InMemoryStoredValueTender
+    {
+        return $this->storedValue ?? throw new LogicException('InMemoryStoredValueTender not initialized.');
+    }
 
     protected function getPackageProviders($app): array
     {
@@ -230,7 +236,7 @@ final class PaymentCollectionsEndToEndTest extends TestCase
             'currency' => 'USD',
         ]);
 
-        $this->storedValue->seed('gc-1', Money::of('30.00', 'USD'));
+        $this->storedValue()->seed('gc-1', Money::of('30.00', 'USD'));
         $collections = Sales::paymentCollections();
 
         // 1. Create collection for order (100.00 USD)
@@ -262,7 +268,7 @@ final class PaymentCollectionsEndToEndTest extends TestCase
         self::assertSame(PaymentCollectionStatus::PartiallyAuthorized, $collection->status);
         self::assertEquals(Money::of('30.00', 'USD'), $collection->authorized);
         self::assertEquals(Money::of('70.00', 'USD'), $collection->remainingToAuthorize());
-        self::assertEquals(Money::of('30.00', 'USD'), $this->storedValue->heldOf('gc-1'));
+        self::assertEquals(Money::of('30.00', 'USD'), $this->storedValue()->heldOf('gc-1'));
 
         // 3. Card gateway authorize for remaining 70.00 with L3 line items -> Authorized
         $l3 = [new GatewayLineItem('SKU-1', 'Pump', 1, Money::of('100.00', 'USD'), Money::of('100.00', 'USD'))];
@@ -303,8 +309,8 @@ final class PaymentCollectionsEndToEndTest extends TestCase
         ));
         self::assertSame(PaymentCollectionStatus::PartiallyCaptured, $collection->status);
         self::assertEquals(Money::of('30.00', 'USD'), $collection->captured);
-        self::assertEquals(Money::of('0.00', 'USD'), $this->storedValue->balanceOf('gc-1'));
-        self::assertEquals(Money::of('0.00', 'USD'), $this->storedValue->heldOf('gc-1'));
+        self::assertEquals(Money::of('0.00', 'USD'), $this->storedValue()->balanceOf('gc-1'));
+        self::assertEquals(Money::of('0.00', 'USD'), $this->storedValue()->heldOf('gc-1'));
 
         // 5. Multicapture #1: capture 40.00 with isFinalCapture: false -> session stays PartiallyCaptured & open
         $collection = $collections->captureSession(new CapturePaymentSession(
@@ -354,7 +360,7 @@ final class PaymentCollectionsEndToEndTest extends TestCase
     public function supports_incremental_authorization_overcapture_top_up_void_cancel_and_d33_guards(): void
     {
         $collections = Sales::paymentCollections();
-        $this->storedValue->seed('wallet-1', Money::of('50.00', 'EUR'));
+        $this->storedValue()->seed('wallet-1', Money::of('50.00', 'EUR'));
 
         // Top-up collection
         $collection = $collections->create(CreatePaymentCollection::forTopUp(
@@ -431,7 +437,7 @@ final class PaymentCollectionsEndToEndTest extends TestCase
         $col2 = $collections->addStoredValueSession(new AddStoredValueSession($col2->id, StoredValueKind::Wallet, 'wallet-1', Money::of('30.00', 'EUR')));
         $col2 = $collections->authorizeGatewaySession(new AuthorizeGatewaySession($col2->id, AcquiringRecordingGateway::KEY, Money::of('50.00', 'EUR')));
 
-        self::assertEquals(Money::of('30.00', 'EUR'), $this->storedValue->heldOf('wallet-1'));
+        self::assertEquals(Money::of('30.00', 'EUR'), $this->storedValue()->heldOf('wallet-1'));
 
         // D33: gateway call inside ambient DB transaction MUST throw OperationInsideTransaction
         $callsBefore = count(AcquiringRecordingGateway::calls());
@@ -446,7 +452,7 @@ final class PaymentCollectionsEndToEndTest extends TestCase
         // Cancel voids both stored-value hold and card authorization cleanly
         $cancelled = $collections->cancel(new CancelPaymentCollection($col2->id, 'abandoned'));
         self::assertSame(PaymentCollectionStatus::Cancelled, $cancelled->status);
-        self::assertEquals(Money::of('0.00', 'EUR'), $this->storedValue->heldOf('wallet-1'));
+        self::assertEquals(Money::of('0.00', 'EUR'), $this->storedValue()->heldOf('wallet-1'));
         self::assertSame(PaymentSessionStatus::Voided, $cancelled->sessions[0]->status);
         self::assertSame(PaymentSessionStatus::Voided, $cancelled->sessions[1]->status);
 

@@ -143,7 +143,7 @@ final readonly class OrderPlacedOutboxConsumer implements OutboxConsumer
         /** @var array<string, Money> $billedTotalByKey */
         $billedTotalByKey = [];
 
-        foreach ($rawLines as $index => $rawLine) {
+        foreach (array_values($rawLines) as $index => $rawLine) {
             if (! is_array($rawLine)) {
                 continue;
             }

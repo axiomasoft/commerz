@@ -182,7 +182,7 @@ final readonly class DatabaseZones implements Zones
         $members = $this->rows->membersOf($db, array_map(static fn (object $row): string => Rows::string($row, 'id'), $rows));
         $views = array_map(fn (object $row): ZoneView => $this->rows->view($row, $members), $rows);
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->code) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->code) : null);
     }
 
     /** @param  list<ZoneMember>  $members */

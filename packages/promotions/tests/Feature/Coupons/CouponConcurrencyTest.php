@@ -64,7 +64,7 @@ it('avoids deadlock when later generation rounds collide with codes held by anot
     $counts = Concurrency::run(2, function (int $worker) use ($promotion): int {
         require_once __DIR__.'/../../Fixtures/CollisionRandom.php';
         $codes = $worker === 0 ? ['AAAA', 'CCCC', 'BBBB', 'CAAA'] : ['BBBB', 'DDDD', 'AAAA', 'CBBB'];
-        $GLOBALS['coupon_collision_indexes'] = array_map(static fn (string $letter): int => ord($letter) - ord('A'), str_split(implode('', $codes)));
+        $GLOBALS['coupon_collision_indexes'] = array_map(static fn (string $letter): int => ord($letter[0]) - ord('A'), str_split(implode('', $codes)));
         $inserts = 0;
         DB::listen(static function ($query) use (&$inserts): void {
             if (str_starts_with($query->sql, 'insert into "cmz_coupons"') && str_contains($query->sql, 'returning id') && ++$inserts === 1) {

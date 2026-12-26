@@ -237,7 +237,7 @@ final readonly class DatabasePrices implements Prices
         $more = count($rows) > $query->first;
         $rows = array_slice($rows, 0, $query->first);
         $views = array_map(self::view(...), $rows);
-        $last = $rows === [] ? null : $rows[array_key_last($rows)];
+        $last = $rows === [] ? null : array_last($rows);
 
         return new Page($views, $more && $last !== null
             ? Cursor::after(Rows::string($last, 'sellable_ref').'|'.Rows::string($last, 'id'))

@@ -115,7 +115,7 @@ final readonly class LevelQueries
         $page = array_slice($rows, 0, $query->first);
         $views = array_map(self::levelView(...), $page);
 
-        return new Page($views, $more && $page !== [] ? Cursor::after(Rows::string($page[array_key_last($page)], 'id')) : null);
+        return new Page($views, $more && $page !== [] ? Cursor::after(Rows::string(array_last($page), 'id')) : null);
     }
 
     /** @return Page<MovementView> */
@@ -154,7 +154,7 @@ final readonly class LevelQueries
         $more = count($rows) > $query->first;
         $views = array_map(self::movementView(...), array_slice($rows, 0, $query->first));
 
-        return new Page($views, $more && $views !== [] ? Cursor::after((string) $views[array_key_last($views)]->id) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after((string) array_last($views)->id) : null);
     }
 
     /**

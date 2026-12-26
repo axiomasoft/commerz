@@ -247,7 +247,7 @@ final readonly class PriceHistoryJournal
         $latestWinnerEventId = null;
 
         if (isset($byPriceId[$winnerPriceId])) {
-            $lastWinnerEvent = $byPriceId[$winnerPriceId][array_key_last($byPriceId[$winnerPriceId])];
+            $lastWinnerEvent = array_last($byPriceId[$winnerPriceId]);
             $latestWinnerEventId = $lastWinnerEvent['id'];
         }
 

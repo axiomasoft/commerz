@@ -230,7 +230,7 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
 
         return new Page(
             $views,
-            $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->code) : null,
+            $more && $views !== [] ? Cursor::after(array_last($views)->code) : null,
         );
     }
 
@@ -504,7 +504,7 @@ final readonly class DatabaseWebhookSubscriptions implements WebhookSubscription
 
         return new Page(
             $views,
-            $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->id->value) : null,
+            $more && $views !== [] ? Cursor::after(array_last($views)->id->value) : null,
         );
     }
 

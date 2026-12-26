@@ -33,6 +33,7 @@ use Commerz\Stores\Data\CreateStore;
 use Illuminate\Database\Connection;
 use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\DB;
+use Pdo\Sqlite;
 
 final class InvWoSqliteConnection extends SQLiteConnection
 {
@@ -121,8 +122,11 @@ beforeEach(function (): void {
     $db = DB::connection('inv_wo_test');
     $db->statement('PRAGMA foreign_keys = ON');
     $pdo = $db->getPdo();
-    $pdo->sqliteCreateFunction('hashtext', static fn (string $key): int => crc32($key));
-    $pdo->sqliteCreateFunction('pg_advisory_xact_lock', static fn (int $_): int => 1);
+    if (! $pdo instanceof Sqlite) {
+        throw new RuntimeException('Expected SQLite PDO instance.');
+    }
+    $pdo->createFunction('hashtext', static fn (string $key): int => crc32($key));
+    $pdo->createFunction('pg_advisory_xact_lock', static fn (int $_): int => 1);
 
     $db->statement(<<<'SQL'
         create table cmz_operation_receipts (

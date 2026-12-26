@@ -27,6 +27,7 @@ use Commerz\Stores\Data\CreateStore;
 use Commerz\Tests\TestCase;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use LogicException;
 use Packman\Plugins\Contracts\Registry\ExtensionPlugin;
 use Packman\Plugins\Data\Plugin\PluginManifest;
 use Packman\Plugins\Exceptions\Registry\UnsupportedContribution;
@@ -94,7 +95,12 @@ final class CrmScenarioTest extends TestCase
 {
     use RefreshDatabase;
 
-    private CommerceContext $context;
+    private ?CommerceContext $context = null;
+
+    private function context(): CommerceContext
+    {
+        return $this->context ?? throw new LogicException('CommerceContext not initialized.');
+    }
 
     /** @param  Application  $app */
     protected function defineEnvironment($app): void
@@ -118,9 +124,9 @@ final class CrmScenarioTest extends TestCase
     #[Test]
     public function it_quotes_host_services_with_only_the_core_installed(): void
     {
-        $sellables = Commerz::sellables()->resolveMany([SellableRef::of('crm.service', '77'), SellableRef::of('crm.service', '78')], $this->context);
+        $sellables = Commerz::sellables()->resolveMany([SellableRef::of('crm.service', '77'), SellableRef::of('crm.service', '78')], $this->context());
 
-        $quote = Commerz::quotes()->run(new QuoteInput($this->context, [
+        $quote = Commerz::quotes()->run(new QuoteInput($this->context(), [
             new QuoteLineInput('1', $sellables['crm.service:77'], 2),
             new QuoteLineInput('2', $sellables['crm.service:78'], 1),
         ]));
@@ -139,8 +145,8 @@ final class CrmScenarioTest extends TestCase
     {
         $service = SellableRef::of('crm.service', '77');
 
-        $answer = app(StockAvailability::class)->check(new CheckAvailability($this->context->channel, [new AvailabilityLine($service, 1000)]));
-        $reserved = app(StockReservations::class)->reserve(new ReserveStock('order:1', $this->context->channel, [new ReserveLine($service, 3)]));
+        $answer = app(StockAvailability::class)->check(new CheckAvailability($this->context()->channel, [new AvailabilityLine($service, 1000)]));
+        $reserved = app(StockReservations::class)->reserve(new ReserveStock('order:1', $this->context()->channel, [new ReserveLine($service, 3)]));
 
         self::assertTrue($answer->isSatisfiable());
         self::assertNull($answer->line($service)?->available);
@@ -152,7 +158,7 @@ final class CrmScenarioTest extends TestCase
     public function it_reports_unknown_services_and_types_without_a_provider(): void
     {
         try {
-            Commerz::sellables()->resolve(SellableRef::of('crm.service', '404'), $this->context);
+            Commerz::sellables()->resolve(SellableRef::of('crm.service', '404'), $this->context());
             self::fail('expected SellableUnavailable');
         } catch (SellableUnavailable $e) {
             self::assertSame('crm.service:404', $e->sellable);
@@ -160,6 +166,6 @@ final class CrmScenarioTest extends TestCase
 
         $this->expectException(UnsupportedContribution::class);
         $this->expectExceptionMessage('sellable_provider/variant');
-        Commerz::sellables()->resolve(SellableRef::of('variant', '1'), $this->context);
+        Commerz::sellables()->resolve(SellableRef::of('variant', '1'), $this->context());
     }
 }

@@ -209,7 +209,7 @@ final readonly class ExchangeRows
         $rows = $builder->get()->all();
         $more = count($rows) > $query->limit;
         $rows = array_slice($rows, 0, $query->limit);
-        $last = $rows === [] ? null : $rows[array_key_last($rows)];
+        $last = $rows === [] ? null : array_last($rows);
 
         return new Page(
             $this->hydrateExchanges($rows),
@@ -344,7 +344,7 @@ final readonly class ExchangeRows
         $rows = $builder->get()->all();
         $more = count($rows) > $query->limit;
         $rows = array_slice($rows, 0, $query->limit);
-        $last = $rows === [] ? null : $rows[array_key_last($rows)];
+        $last = $rows === [] ? null : array_last($rows);
 
         return new Page(
             $this->hydrateClaims($rows),

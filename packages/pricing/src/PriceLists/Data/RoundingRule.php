@@ -103,13 +103,13 @@ final readonly class RoundingRule
                 RoundingStrategy::Ending99 => self::roundWithOffset(
                     amountMinor: $amount->amountMinor,
                     step: $major,
-                    offset: 99 * (10 ** ($exponent - 2)),
+                    offset: 99 * (int) (10 ** ($exponent - 2)),
                     mode: $this->mode,
                 ),
                 RoundingStrategy::Ending90 => self::roundWithOffset(
                     amountMinor: $amount->amountMinor,
                     step: $major,
-                    offset: 9 * (10 ** ($exponent - 1)),
+                    offset: 9 * (int) (10 ** ($exponent - 1)),
                     mode: $this->mode,
                 ),
                 RoundingStrategy::MultipleOf5 => self::roundToStep(

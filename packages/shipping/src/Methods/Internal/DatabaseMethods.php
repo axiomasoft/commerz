@@ -267,7 +267,7 @@ final readonly class DatabaseMethods implements Methods
         $more = count($rows) > $query->limit;
         $views = $this->rows->views(array_slice($rows, 0, $query->limit));
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->position.':'.$views[array_key_last($views)]->code) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->position.':'.array_last($views)->code) : null);
     }
 
     /** Moves to `$target`; already there, or archived and archiving, is no change. */

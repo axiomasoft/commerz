@@ -63,7 +63,7 @@ final readonly class DatabaseBookings implements Bookings
         $rows = $builder->get()->all();
         $more = count($rows) > $query->limit;
         $rows = array_slice($rows, 0, $query->limit);
-        $last = $rows === [] ? null : $rows[array_key_last($rows)];
+        $last = $rows === [] ? null : array_last($rows);
         $parcelsByBooking = $this->parcelsFor(array_map(static fn (object $row): string => Rows::string($row, 'id'), $rows));
 
         return new Page(

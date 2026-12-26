@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Commerz\Catalog\Variants\Internal;
 
-use Commerz\Catalog\Attributes\Enums\AttributeStatus;
 use Commerz\Catalog\Attributes\Internal\AttributeOwner;
 use Commerz\Catalog\Attributes\Internal\AttributeWriter;
 use Commerz\Catalog\Common\Exceptions\DuplicateCode;
@@ -43,7 +42,6 @@ use Commerz\Catalog\Variants\Exceptions\TooManyVariants;
 use Commerz\Catalog\Variants\Exceptions\VariantNotFound;
 use Commerz\Configuration\CommerzOptions;
 use Commerz\Errors\InvalidCommand;
-use Commerz\Identity\SellableRef;
 use Commerz\Identity\Uuid7;
 use Commerz\Operations\Contracts\CommittedEvents;
 use Commerz\Operations\Contracts\SaleTermsGuard;
@@ -59,7 +57,6 @@ use Commerz\Time\PgTimestamp;
 use Illuminate\Database\Connection;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\ConnectionResolverInterface;
-use Illuminate\Database\Query\JoinClause;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Packman\Attributes\Internal;
 use Packman\Schema\Data\Compiler\ConstraintNames;
@@ -687,7 +684,7 @@ final readonly class DatabaseVariants implements Variants
         $rows = $builder->get()->all();
         $more = count($rows) > $query->first;
         $views = $this->views(array_slice($rows, 0, $query->first));
-        $last = $views === [] ? null : $views[array_key_last($views)];
+        $last = $views === [] ? null : array_last($views);
 
         return new Page($views, $more && $last instanceof VariantView ? Cursor::after("{$last->position}:{$last->id->value}") : null);
     }
@@ -973,85 +970,7 @@ final readonly class DatabaseVariants implements Variants
      */
     private function views(array $rows): array
     {
-        if ($rows === []) {
-            return [];
-        }
-
-        $db = $this->db();
-        $ids = array_map(static fn (object $row): string => Rows::string($row, 'id'), $rows);
-        $documents = [];
-        $codes = [];
-
-        foreach ($rows as $row) {
-            $document = Documents::decode(Rows::string($row, 'attributes'));
-            $documents[Rows::string($row, 'id')] = $document;
-            array_push($codes, ...array_map(strval(...), array_keys($document)));
-        }
-
-        $retired = $this->retired($db, $codes);
-        $axes = [];
-
-        foreach (array_chunk($ids, self::UPSERT_CHUNK) as $chunk) {
-            $axisRows = $db->table($this->tables->table('variant_option_values').' as v')
-                ->join($this->tables->table('product_options').' as p', static function (JoinClause $join): void {
-                    $join->on('p.product_id', '=', 'v.product_id')->on('p.option_id', '=', 'v.option_id');
-                })
-                ->join($this->tables->table('options').' as o', 'o.id', '=', 'v.option_id')
-                ->join($this->tables->table('option_values').' as ov', 'ov.id', '=', 'v.option_value_id')
-                ->whereIn('v.variant_id', $chunk)
-                ->orderBy('p.position')
-                ->select('v.variant_id', 'o.code as option', 'ov.code as value')
-                ->get();
-
-            foreach ($axisRows as $axis) {
-                $axes[Rows::string($axis, 'variant_id')][Rows::string($axis, 'option')] = Rows::string($axis, 'value');
-            }
-        }
-
-        return array_map(static function (object $row) use ($documents, $retired, $axes): VariantView {
-            $id = Rows::string($row, 'id');
-            $attributes = array_diff_key($documents[$id], $retired);
-            ksort($attributes, SORT_STRING);
-            $length = Rows::nullableInt($row, 'length_mm');
-            $width = Rows::nullableInt($row, 'width_mm');
-            $height = Rows::nullableInt($row, 'height_mm');
-
-            return new VariantView(
-                new VariantId($id),
-                new ProductId(Rows::string($row, 'product_id')),
-                Rows::string($row, 'sku'),
-                Rows::nullableString($row, 'barcode'),
-                $axes[$id] ?? [],
-                VariantStatus::from(Rows::string($row, 'status')),
-                Rows::int($row, 'position'),
-                $attributes,
-                Rows::nullableString($row, 'tax_class'),
-                Rows::nullableInt($row, 'weight_grams'),
-                $length === null || $width === null || $height === null ? null : new Dimensions($length, $width, $height),
-                SellableRef::of('variant', $id),
-                Rows::date($row, 'created_at'),
-                Rows::date($row, 'updated_at'),
-            );
-        }, $rows);
-    }
-
-    /**
-     * @param  list<string>  $codes
-     * @return array<array-key, true> retired code => true
-     */
-    private function retired(ConnectionInterface $db, array $codes): array
-    {
-        if ($codes === []) {
-            return [];
-        }
-
-        $retired = $db->table($this->tables->table('attributes'))
-            ->whereIn('code', array_values(array_unique($codes)))
-            ->where('status', AttributeStatus::Retired->value)
-            ->pluck('code')
-            ->all();
-
-        return array_fill_keys(array_filter($retired, is_string(...)), true);
+        return VariantRowHydrator::hydrateAll($this->db(), $this->tables, $rows);
     }
 
     private function db(): ConnectionInterface

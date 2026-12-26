@@ -185,7 +185,7 @@ final readonly class DatabaseTransfers implements Transfers
         $more = count($views) > $query->first;
         $views = array_slice($views, 0, $query->first);
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->id->value) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->id->value) : null);
     }
 
     private function place(CreateTransfer $command): TransferView

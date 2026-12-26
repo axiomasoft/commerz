@@ -188,7 +188,7 @@ final readonly class DatabaseStockItems implements StockItems
         $more = count($rows) > $query->first;
         $views = array_map(self::view(...), array_slice($rows, 0, $query->first));
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->sku) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->sku) : null);
     }
 
     public function link(LinkSellable $command): StockLinkView
@@ -265,7 +265,7 @@ final readonly class DatabaseStockItems implements StockItems
         $more = count($rows) > $query->first;
         $views = array_map(self::linkView(...), array_slice($rows, 0, $query->first));
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->id) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->id) : null);
     }
 
     private function linkRows(): Builder

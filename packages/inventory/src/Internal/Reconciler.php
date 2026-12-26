@@ -85,7 +85,7 @@ final readonly class Reconciler
 
         return $this->ledger->within(function () use ($id, $pair): int {
             $locked = $this->ledger->lock([[Rows::string($pair, 'stock_item_id'), Rows::string($pair, 'location_id')]]);
-            $level = array_values($locked)[0] ?? null;
+            $level = array_first($locked) ?? null;
 
             if (! $level instanceof LevelRow) {
                 return 0;

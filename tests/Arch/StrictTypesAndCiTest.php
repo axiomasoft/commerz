@@ -14,6 +14,8 @@ it('keeps strict_types on the first-party trees and includes them in PHPStan', f
     $excluded = neonList($neon, 'excludePaths');
     expect($paths)->toContain('scripts')
         ->and($paths)->toContain('tests')
+        ->and($paths)->toContain('bench/src')
+        ->and($paths)->toContain('bench/bin')
         ->and($excluded)->toContain('tests/Arch/Fixtures');
 
     foreach (['b2b', 'catalog', 'core', 'inventory', 'pricing', 'promotions', 'sales', 'shipping', 'stored-value', 'subscriptions', 'testkit'] as $package) {
@@ -38,6 +40,10 @@ it('keeps strict_types on the first-party trees and includes them in PHPStan', f
         }
 
         $body = ltrim($source);
+        if (str_starts_with($body, '#!')) {
+            $newline = strpos($body, "\n");
+            $body = $newline === false ? '' : ltrim(substr($body, $newline + 1));
+        }
         if (str_starts_with($body, '<?php')) {
             $body = ltrim(substr($body, 5));
         }
@@ -66,7 +72,13 @@ it('requires the corex CI controls that apply to this repository', function (): 
 
     $workflow = workflowMap(Yaml::parse($raw));
     expect($workflow['permissions'] ?? null)->toBe([])
-        ->and($workflow['concurrency'] ?? null)->toBeArray();
+        ->and($workflow['concurrency'] ?? null)->toBeArray()
+        ->and(is_file($root.'/.github/dependabot.yml'))->toBeFalse()
+        ->and(is_file($root.'/.github/dependabot.yaml'))->toBeFalse();
+
+    $triggers = $workflow['on'] ?? null;
+    expect($triggers)->toBeArray()
+        ->and(is_array($triggers) ? array_key_exists('schedule', $triggers) : true)->toBeFalse();
 
     $concurrency = workflowMap($workflow['concurrency']);
     expect($concurrency['cancel-in-progress'] ?? null)->toBe("\${{ github.ref != 'refs/heads/main' }}");
@@ -102,6 +114,10 @@ it('requires the corex CI controls that apply to this repository', function (): 
     $postgresMatrix = workflowMap(workflowMap($postgres['strategy'] ?? null)['matrix'] ?? null);
     expect($postgresMatrix['postgres'] ?? null)->toBe(['16', '19']);
 
+    foreach (['workflow-security', 'code-style', 'static-analysis', 'architecture-and-contracts', 'security', 'performance', 'consumer', 'docs'] as $requiredJob) {
+        expect($jobs)->toHaveKey($requiredJob);
+    }
+
     $changes = workflowMap($jobs['changes'] ?? null);
     $steps = $changes['steps'] ?? null;
     $filterSteps = [];
@@ -121,12 +137,17 @@ it('requires the corex CI controls that apply to this repository', function (): 
         ]);
 
     expect($raw)->toContain('composer audit --locked')
-        ->and($raw)->toContain('composer validate --strict');
+        ->and($raw)->toContain('composer validate --strict')
+        ->and($raw)->toContain('scripts/check-workflow-pins.py')
+        ->and($raw)->toContain('scripts/license-policy.php')
+        ->and($raw)->toContain('scripts/composer-policy.php')
+        ->and($raw)->toContain('scripts/docs-language-gate.sh')
+        ->and($raw)->toContain('scripts/docs-php-version-gate.sh');
 
     $packman = file_get_contents($root.'/.github/actions/setup-packman/action.yml');
     expect($packman)->toBeString()->toContain('ref: 909b7472e57af20eb65e85bbc7434a2c912655bb');
 
-    foreach (['.github/workflows/ci.yml', '.github/actions/setup-packman/action.yml', '.github/actions/setup-php/action.yml'] as $relative) {
+    foreach (['.github/workflows/ci.yml', '.github/workflows/pr-check.yml', '.github/actions/setup-packman/action.yml', '.github/actions/setup-php/action.yml'] as $relative) {
         assertThirdPartyActionsArePinned($root.'/'.$relative);
     }
 
@@ -134,7 +155,7 @@ it('requires the corex CI controls that apply to this repository', function (): 
     $rootManifest = file_get_contents($root.'/composer.json');
     $compose = file_get_contents($root.'/docker-compose.yml');
     expect($compatibility)->toBeString()
-        ->and($compatibility)->toContain('8.4')
+        ->and($compatibility)->not->toContain('8.4')
         ->and($compatibility)->toContain('8.5')
         ->and($compatibility)->toContain('8.6')
         ->and($compatibility)->toContain('16')
@@ -205,7 +226,7 @@ function firstPartyPhpFiles(string $root): array
         }
     }
 
-    foreach (['tests', 'scripts'] as $tree) {
+    foreach (['tests', 'scripts', 'bench/src', 'bench/bin'] as $tree) {
         $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root.'/'.$tree, FilesystemIterator::SKIP_DOTS));
         foreach ($iterator as $file) {
             if ($file instanceof SplFileInfo && $file->getExtension() === 'php') {

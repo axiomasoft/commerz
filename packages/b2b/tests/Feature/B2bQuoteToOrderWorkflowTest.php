@@ -71,6 +71,7 @@ use Commerz\Time\Contracts\Clock;
 use DateTimeImmutable;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\DB;
+use LogicException;
 use RuntimeException;
 
 final readonly class SalesLockedOrderPlacementAdapter implements OrderPlacementPort
@@ -173,9 +174,19 @@ final readonly class SalesLockedOrderPlacementAdapter implements OrderPlacementP
 
 final class B2bQuoteToOrderWorkflowTest extends PackageTestCase
 {
-    private FrozenClock $frozenClock;
+    private ?FrozenClock $frozenClock = null;
 
-    private ChannelId $channelId;
+    private ?ChannelId $channelId = null;
+
+    private function clock(): FrozenClock
+    {
+        return $this->frozenClock ?? throw new LogicException('FrozenClock not initialized.');
+    }
+
+    private function channel(): ChannelId
+    {
+        return $this->channelId ?? throw new LogicException('ChannelId not initialized.');
+    }
 
     protected function commerzProviders(): array
     {
@@ -249,7 +260,7 @@ final class B2bQuoteToOrderWorkflowTest extends PackageTestCase
 
         // 2. Buyer builds a real Sales Cart ($100 * 100 + $50 * 20 = $11,000 catalog total)
         $shippingAddress = new Address('US', 'US-NY', 'New York', '10001', ['200 Park Ave'], 'Stark Receiving', '+12125550100');
-        $context = CommerceContext::for($this->channelId, Currency::of('USD'), 'en', $this->frozenClock->now())->withCustomer($buyer);
+        $context = CommerceContext::for($this->channel(), Currency::of('USD'), 'en', $this->clock()->now())->withCustomer($buyer);
 
         $cart = Sales::carts()->create(new CreateCart($context, actor: ActorRef::of('user', 'buyer-peter')));
         Sales::carts()->addLine(new AddCartLine($cart->id, $pumpRef, 100));
@@ -286,7 +297,7 @@ final class B2bQuoteToOrderWorkflowTest extends PackageTestCase
         // 4. QuoteRequest -> StagedQuote -> NegotiatedQuote rev 1 ($85 * 100 + $45 * 20 = $9,400)
         $pumpLineId = $quoteRequest->lines[0]->lineId;
         $valveLineId = $quoteRequest->lines[1]->lineId;
-        $validUntil = $this->frozenClock->now()->modify('+14 days');
+        $validUntil = $this->clock()->now()->modify('+14 days');
 
         $stagedRev1 = B2b::quotes()->stage(new StageQuote(
             quoteRequestId: $quoteRequest->id,
@@ -337,7 +348,7 @@ final class B2bQuoteToOrderWorkflowTest extends PackageTestCase
 
         // 6. Advance clock by 2 days (still before validUntil) AND raise live catalog prices!
         // Pump jumps $100 -> $140, Valve jumps $50 -> $75 (live price would be $15,500, NOT $8,800!)
-        $this->frozenClock->advance('2 days');
+        $this->clock()->advance('2 days');
         $commerce->sellables->add(
             FakeSellables::snapshot($pumpRef, Money::of('140.00', 'USD'), SellableKind::Physical),
             FakeSellables::snapshot($valveRef, Money::of('75.00', 'USD'), SellableKind::Physical),
@@ -403,7 +414,7 @@ final class B2bQuoteToOrderWorkflowTest extends PackageTestCase
 
         self::assertNotNull($orderRow);
         self::assertSame(880_000, $orderRow->total_minor);
-        self::assertSame($this->frozenClock->now()->modify('+30 days')->format('Y-m-d H:i:s.uP'), $orderRow->payment_due_at);
+        self::assertSame($this->clock()->now()->modify('+30 days')->format('Y-m-d H:i:s.uP'), $orderRow->payment_due_at);
         self::assertCount(2, $orderLineRows);
         self::assertSame(8_000, $orderLineRows[0]->unit_price_minor);
         self::assertSame(4_000, $orderLineRows[1]->unit_price_minor);
@@ -414,7 +425,7 @@ final class B2bQuoteToOrderWorkflowTest extends PackageTestCase
         self::assertSame('net_30', $converted->paymentTerms?->code);
         self::assertEquals(Money::zero('USD'), $converted->paymentSchedule?->dueNowAmount);
         self::assertEquals(Money::of('8800.00', 'USD'), $converted->paymentSchedule?->deferredAmount);
-        self::assertEquals($this->frozenClock->now()->modify('+30 days'), $converted->paymentSchedule?->finalDueAt);
+        self::assertEquals($this->clock()->now()->modify('+30 days'), $converted->paymentSchedule?->finalDueAt);
 
         $creditAfter = B2b::creditAccounts()->findForBusinessUnit($mfg->id, Currency::of('USD'));
         self::assertEquals(Money::of('8800.00', 'USD'), $creditAfter?->reservedCredit);
@@ -431,7 +442,7 @@ final class B2bQuoteToOrderWorkflowTest extends PackageTestCase
         $buyer = CustomerRef::of('user', 'lucius');
         B2b::businessUnits()->assignAssociate(new AssignAssociate($unit->id, $buyer, AssociateRole::Admin));
 
-        $context = CommerceContext::for($this->channelId, Currency::of('USD'), 'en', $this->frozenClock->now())->withCustomer($buyer);
+        $context = CommerceContext::for($this->channel(), Currency::of('USD'), 'en', $this->clock()->now())->withCustomer($buyer);
 
         // Forbid combining PaymentTerms with recurring SellingPlan on QuoteRequest
         try {
@@ -457,11 +468,11 @@ final class B2bQuoteToOrderWorkflowTest extends PackageTestCase
         $staged = B2b::quotes()->stage(new StageQuote(
             quoteRequestId: $req->id,
             sellerActor: ActorRef::of('staff', 'rep-1'),
-            validUntil: $this->frozenClock->now()->modify('+3 days'),
+            validUntil: $this->clock()->now()->modify('+3 days'),
         ));
         $negotiated = B2b::quotes()->publish(new PublishNegotiatedQuote($staged->id, ActorRef::of('staff', 'rep-1')));
 
-        $this->frozenClock->advance('4 days');
+        $this->clock()->advance('4 days');
 
         $this->expectException(QuoteExpired::class);
         B2b::quotes()->convertToOrder(new ConvertQuoteToOrder($negotiated->id, $buyer));

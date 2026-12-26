@@ -164,7 +164,7 @@ final readonly class DatabaseBrands implements Brands
         $more = count($rows) > $query->first;
         $views = array_map(self::view(...), array_slice($rows, 0, $query->first));
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->code) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->code) : null);
     }
 
     private function lockActive(BrandId $brand): object

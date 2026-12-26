@@ -18,7 +18,8 @@ $policy = json_decode($policyRaw, true, flags: JSON_THROW_ON_ERROR);
 $allowedPlugins = $policy['plugins'];
 $forbidden = $policy['forbidden_script_commands'];
 
-$manifests = [$root.'/composer.json', ...(glob($root.'/packages/*/composer.json') ?: [])];
+$packageManifests = glob($root.'/packages/*/composer.json');
+$manifests = [$root.'/composer.json', ...(is_array($packageManifests) ? $packageManifests : [])];
 $violations = [];
 
 foreach ($manifests as $manifest) {

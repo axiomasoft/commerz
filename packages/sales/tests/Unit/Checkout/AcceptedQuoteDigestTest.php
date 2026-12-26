@@ -22,6 +22,7 @@ use Commerz\Sales\Errors\SalesProblemDefinitions;
 use Commerz\Sellable\SellingPlan;
 use Commerz\Stores\Data\ChannelId;
 use Commerz\Testkit\Fakes\FakeSellables;
+use Packman\Errors\Data\ProblemDefinition;
 
 /**
  * @param  list<Adjustment>  $discounts
@@ -136,11 +137,11 @@ it('distinguishes no delivery from free delivery and binds carrier, codes, disco
 
 it('exposes a nonretryable 409 without disclosing quote details', function (): void {
     $error = new QuoteCompositionChanged;
-    $definitions = array_filter((new SalesProblemDefinitions)->definitions(), static fn ($definition): bool => $definition->code === SalesErrorCode::QuoteCompositionChanged);
+    $definitions = array_filter((new SalesProblemDefinitions)->definitions(), static fn (ProblemDefinition $definition): bool => $definition->code === SalesErrorCode::QuoteCompositionChanged);
 
     expect($error->code())->toBe('sales.quote_composition_changed')
         ->and($error->errorDescriptor()->retryable)->toBeFalse()
         ->and($error->errorDescriptor()->details)->toBe([])
         ->and($error->context())->toBe([])
-        ->and(array_values($definitions)[0]->defaultStatus)->toBe(409);
+        ->and(array_first($definitions)?->defaultStatus)->toBe(409);
 });

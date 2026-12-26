@@ -9,9 +9,9 @@ use Commerz\Ports\Delivery\Data\DeliveryOption;
 use Commerz\Ports\Delivery\Data\DeliveryRequest;
 use Commerz\Shipping\Options\Contracts\ShippingOptions;
 use Commerz\Shipping\Options\Contracts\ShippingZoneQuotePort;
-use Commerz\Shipping\Zones\Contracts\ShippingZoneQuotePort as ZoneShippingZoneQuotePort;
 use Commerz\Shipping\Options\Data\MethodVerdict;
 use Commerz\Shipping\Options\Data\OptionsExplanation;
+use Commerz\Shipping\Zones\Contracts\ShippingZoneQuotePort as ZoneShippingZoneQuotePort;
 use Packman\Attributes\Internal;
 
 /** The options and the `DeliveryOptions` port of the kernel, both answered by `MethodPricer`. */

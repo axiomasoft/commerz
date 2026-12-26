@@ -164,7 +164,7 @@ final readonly class DatabaseOptions implements Options
         $more = count($rows) > $query->first;
         $views = $this->views(array_slice($rows, 0, $query->first));
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->code) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->code) : null);
     }
 
     private function lock(OptionId $id): object

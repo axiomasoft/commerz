@@ -17,7 +17,7 @@ final class TableNames
 {
     public const string OWNER = 'axiomasoft/commerz-core';
 
-    private PackmanTables $tables;
+    private ?PackmanTables $tables = null;
 
     /** @param Closure(): PackmanTables $resolve */
     public function __construct(private readonly Closure $resolve) {}

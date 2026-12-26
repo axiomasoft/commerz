@@ -302,7 +302,7 @@ final readonly class DatabaseMarkets implements Markets
         $countries = $this->countriesOf(array_map(static fn (object $row): string => Rows::string($row, 'id'), $rows));
         $views = array_map(fn (object $row): MarketView => $this->view($row, $countries), $rows);
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->code) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->code) : null);
     }
 
     /**

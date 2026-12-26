@@ -335,7 +335,7 @@ final readonly class DatabaseCarts implements Carts
         $rows = $builder->get()->all();
         $more = count($rows) > $query->limit;
         $rows = array_slice($rows, 0, $query->limit);
-        $last = $rows === [] ? null : $rows[array_key_last($rows)];
+        $last = $rows === [] ? null : array_last($rows);
 
         return new Page(
             array_map($this->rows->view(...), $this->rows->hydrate($rows)),

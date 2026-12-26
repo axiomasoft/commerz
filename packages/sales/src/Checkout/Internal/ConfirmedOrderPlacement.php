@@ -244,9 +244,7 @@ final readonly class ConfirmedOrderPlacement implements ConfirmedCheckout
             }
 
             throw new ConfirmedRejection('quote_changed', $e->getMessage());
-        } catch (ShippingAddressRequired $e) {
-            throw new ConfirmedRejection('quote_changed', $e->getMessage());
-        } catch (CommerzException $e) {
+        } catch (ShippingAddressRequired|CommerzException $e) {
             throw new ConfirmedRejection('quote_changed', $e->getMessage());
         }
 
@@ -330,8 +328,6 @@ final readonly class ConfirmedOrderPlacement implements ConfirmedCheckout
             total: $order->total,
             eventId: $eventId,
             acceptedAt: $acceptAt,
-            rejectionCode: null,
-            rejectionMessage: null,
             replayed: false,
             testMode: $input->testMode,
         );

@@ -287,7 +287,7 @@ final readonly class PaymentJournal
         $rows = $builder->get()->all();
         $more = count($rows) > $query->limit;
         $rows = array_slice($rows, 0, $query->limit);
-        $last = $rows === [] ? null : $rows[array_key_last($rows)];
+        $last = $rows === [] ? null : array_last($rows);
 
         return new Page(
             array_map(static fn (object $row): PaymentView => PaymentRow::fromRow($row)->view(), $rows),

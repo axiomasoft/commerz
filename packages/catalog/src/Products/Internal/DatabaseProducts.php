@@ -515,7 +515,7 @@ final readonly class DatabaseProducts implements Products
         $more = count($rows) > $query->first;
         $views = $this->views(array_slice($rows, 0, $query->first));
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->handle) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->handle) : null);
     }
 
     /** `for no key update`, not `for update`: projection inserts take `for key share` on the product (FK check). */

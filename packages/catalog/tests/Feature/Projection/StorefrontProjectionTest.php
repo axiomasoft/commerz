@@ -15,8 +15,8 @@ use Commerz\Catalog\Products\Data\ArchiveProduct;
 use Commerz\Catalog\Products\Data\CreateProduct;
 use Commerz\Catalog\Products\Data\UpdateProduct;
 use Commerz\Catalog\ProductTypes\Data\CreateProductType;
-use Commerz\Catalog\Projection\Data\ListStorefrontProducts;
 use Commerz\Catalog\Projection\Contracts\SellableCatalogProjection;
+use Commerz\Catalog\Projection\Data\ListStorefrontProducts;
 use Commerz\Catalog\Projection\Exceptions\StorefrontProductNotFound;
 use Commerz\Catalog\Projection\Internal\StorefrontOutboxProjector;
 use Commerz\Catalog\Tests\Support\CatalogEngineSqliteHarness;
@@ -29,6 +29,7 @@ use Commerz\Outbox\Contracts\OutboxConsumer;
 use Commerz\Outbox\Data\IntegrationEvent;
 use Commerz\Ports\Prices\Contracts\PriceResolver;
 use Commerz\Ports\Prices\Data\ResolvedPrice;
+use Commerz\Ports\Prices\Data\ResolvePrice;
 use Commerz\Ports\Prices\Exceptions\PriceNotFound;
 use Commerz\Ports\Stock\Contracts\StockAvailability;
 use Commerz\Ports\Stock\Data\AvailabilityAnswer;
@@ -274,9 +275,7 @@ it('rebuilds through the neutral projection port without changing an open cart',
 
         public function resolveMany(array $requests, CommerceContext $context): array
         {
-            return array_map(function ($request) use ($context): ResolvedPrice {
-                return new ResolvedPrice(Money::ofMinor($this->prices[(string) $request->sellable], $context->currency), null, true, 'price_list:retail');
-            }, $requests);
+            return array_map(fn (ResolvePrice $request): ResolvedPrice => new ResolvedPrice(Money::ofMinor($this->prices[(string) $request->sellable], $context->currency), null, true, 'price_list:retail'), $requests);
         }
     });
     app()->instance(StockAvailability::class, new class($stockUnits) implements StockAvailability

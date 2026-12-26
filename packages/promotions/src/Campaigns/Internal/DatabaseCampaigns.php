@@ -213,7 +213,7 @@ final readonly class DatabaseCampaigns implements Campaigns
         $more = count($rows) > $query->first;
         $items = array_map($this->toView(...), array_slice($rows, 0, $query->first));
 
-        return new Page($items, $more && $items !== [] ? Cursor::after($items[array_key_last($items)]->code) : null);
+        return new Page($items, $more && $items !== [] ? Cursor::after(array_last($items)->code) : null);
     }
 
     public function budget(CampaignId $id): CampaignBudget

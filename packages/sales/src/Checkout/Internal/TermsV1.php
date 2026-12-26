@@ -157,13 +157,7 @@ final class TermsV1
             return false;
         }
 
-        foreach ($expectedMap as $lineId => $sellableRef) {
-            if (! array_key_exists($lineId, $actualMap) || $actualMap[$lineId] !== $sellableRef) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all($expectedMap, fn (string $sellableRef, $lineId): bool => array_key_exists($lineId, $actualMap) && $actualMap[$lineId] === $sellableRef);
     }
 
     /**

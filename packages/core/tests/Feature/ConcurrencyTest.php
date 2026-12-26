@@ -54,15 +54,22 @@ beforeEach(function (): void {
         Assert::markTestSkipped('pcntl is required.');
     }
 
-    $this->log = tempnam(sys_get_temp_dir(), 'commerz-log-');
-    app()->instance(FileLogConsumer::class, new FileLogConsumer($this->log));
+    $log = tempnam(sys_get_temp_dir(), 'commerz-log-');
+    if ($log === false) {
+        throw new RuntimeException('Could not allocate temporary log file.');
+    }
+    $this->log = $log;
+    app()->instance(FileLogConsumer::class, new FileLogConsumer($log));
     CommerzPlugins::builtInFor(app(), FileLogPlugin::class);
     $this->pendingArtisan('migrate')->assertSuccessful();
 });
 
 afterEach(function (): void {
     DB::statement('truncate cmz_operation_receipts, cmz_outbox_messages');
-    @unlink($this->log);
+    $log = $this->log;
+    if (is_string($log)) {
+        @unlink($log);
+    }
 });
 
 /** @return list<string> */
@@ -73,6 +80,9 @@ function logLines(string $log): array
 
 it('runs keyed work exactly once when processes race on the same key', function (): void {
     $log = $this->log;
+    if (! is_string($log)) {
+        throw new RuntimeException('Log file was not initialized.');
+    }
 
     $results = Concurrency::run(4, fn (int $worker): array => app(OperationReceipts::class)->once(
         'sales.place_order',
@@ -140,7 +150,11 @@ it('lets parallel relays share the backlog without delivering an event twice', f
         return $total;
     });
 
-    $lines = logLines($this->log);
+    $log = $this->log;
+    if (! is_string($log)) {
+        throw new RuntimeException('Log file was not initialized.');
+    }
+    $lines = logLines($log);
 
     expect(array_sum($delivered))->toBe(60)
         ->and($lines)->toHaveCount(60)

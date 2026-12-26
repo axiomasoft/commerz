@@ -218,7 +218,7 @@ final readonly class DatabaseCollections implements Collections
         $more = count($rows) > $query->first;
         $views = array_map(self::view(...), array_slice($rows, 0, $query->first));
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->code) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->code) : null);
     }
 
     public function setProducts(SetCollectionProducts $command): array
@@ -361,7 +361,7 @@ final readonly class DatabaseCollections implements Collections
 
         return new Page(
             $items,
-            $more && $productViews !== [] ? Cursor::after($productViews[array_key_last($productViews)]->handle) : null,
+            $more && $productViews !== [] ? Cursor::after(array_last($productViews)->handle) : null,
         );
     }
 
@@ -424,7 +424,7 @@ final readonly class DatabaseCollections implements Collections
             $items[] = new CollectionProductView($productViews[$index], Rows::int($row, 'collection_position'));
         }
 
-        $last = $items === [] ? null : $items[array_key_last($items)];
+        $last = $items === [] ? null : array_last($items);
 
         return new Page(
             $items,

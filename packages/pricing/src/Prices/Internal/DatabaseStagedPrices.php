@@ -330,7 +330,7 @@ final readonly class DatabaseStagedPrices implements StagedPrices
         $rows = array_slice($rows, 0, $query->first);
         $views = array_map(self::view(...), $rows);
 
-        return new Page($views, $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->id->value) : null);
+        return new Page($views, $more && $views !== [] ? Cursor::after(array_last($views)->id->value) : null);
     }
 
     private function insertStaged(object $list, StagePrice $command, ?string $batchCode): string

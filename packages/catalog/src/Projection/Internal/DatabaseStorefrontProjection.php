@@ -133,7 +133,7 @@ final readonly class DatabaseStorefrontProjection implements SellableCatalogProj
 
         return new Page(
             $views,
-            $more && $views !== [] ? Cursor::after($views[array_key_last($views)]->product->value) : null,
+            $more && $views !== [] ? Cursor::after(array_last($views)->product->value) : null,
         );
     }
 
@@ -288,7 +288,7 @@ final readonly class DatabaseStorefrontProjection implements SellableCatalogProj
             }
 
             $written += $this->materializeBatch($db, $batch, $channelView, $now, $hasCollections);
-            $lastId = Rows::string($batch[array_key_last($batch)], 'id');
+            $lastId = Rows::string(array_last($batch), 'id');
 
             if (count($batch) < self::REBUILD_BATCH_SIZE) {
                 break;
