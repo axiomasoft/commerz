@@ -185,11 +185,21 @@ describe('PostgreSQL checkout', function (): void {
         $command = new PlaceOrder($cart->id, slsCarts()->quote($cart->id)->total, IdempotencyKey::of('existing'));
         $order = slsCheckout()->place($command);
         $migration = require __DIR__.'/../../database/migrations/2026_12_02_000001_create_commerz_order_groups.php';
-        if (! $migration instanceof CommerzMigration || ! is_callable([$migration, 'down']) || ! is_callable([$migration, 'up'])) {
+        $offerHardening = require __DIR__.'/../../database/migrations/2026_12_30_000001_harden_checkout_offers.php';
+        if (
+            ! $migration instanceof CommerzMigration || ! is_callable([$migration, 'down']) || ! is_callable([$migration, 'up'])
+            || ! $offerHardening instanceof CommerzMigration || ! is_callable([$offerHardening, 'down']) || ! is_callable([$offerHardening, 'up'])
+        ) {
             throw new LogicException('Expected an order group migration.');
         }
-        DB::transaction($migration->down(...));
-        DB::transaction($migration->up(...));
+        DB::transaction(static function () use ($offerHardening, $migration): void {
+            $offerHardening->down();
+            $migration->down();
+        });
+        DB::transaction(static function () use ($migration, $offerHardening): void {
+            $migration->up();
+            $offerHardening->up();
+        });
 
         expect(DB::table('cmz_cart_placements')->where('cart_id', $cart->id->value)->value('order_id'))->toBe($order->id->value)
             ->and(slsCheckout()->place($command))->toEqual($order);

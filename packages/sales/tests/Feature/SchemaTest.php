@@ -619,3 +619,175 @@ it('checks order OCC version, order_changes, and order_change_actions constraint
         ->and(slsSqlState($insertAction(['position' => 2, 'payload' => '[]'])))->toBe(SLS_CHECK)
         ->and(slsSqlState($insertAction(['order_change_id' => Uuid7::generate(), 'position' => 2])))->toBe(SLS_FOREIGN);
 });
+
+it('hardens checkout_offers with composite order/cart FK, partial prune index, and immutability guard trigger', function (): void {
+    $offersTable = slsTable('checkout_offers');
+    $fkName = ConstraintNames::shorten("{$offersTable}_order_cart_fk");
+    $pruneIx = ConstraintNames::shorten("{$offersTable}_prune_ix");
+    $guardTrg = ConstraintNames::shorten("{$offersTable}_guard");
+
+    // 1. Verify catalog metadata for composite FK, partial prune index, and trigger.
+    $fk = DB::selectOne(
+        "select conname, confmatchtype, confdeltype from pg_constraint where conrelid = ?::regclass and conname = ? and contype = 'f'",
+        [$offersTable, $fkName],
+    );
+    expect($fk)->not->toBeNull();
+    /** @var object{conname: string, confmatchtype: string, confdeltype: string} $fk */
+    expect($fk->confmatchtype)->toBe('s')
+        ->and($fk->confdeltype)->toBe('r');
+
+    $index = DB::selectOne(
+        'select indexdef from pg_indexes where tablename = ? and indexname = ?',
+        [$offersTable, $pruneIx],
+    );
+    expect($index)->not->toBeNull();
+    /** @var object{indexdef: string} $index */
+    expect($index->indexdef)->toContain('(expires_at)')
+        ->and($index->indexdef)->toContain('WHERE (accepted_order_id IS NULL)');
+
+    $trigger = DB::selectOne(
+        'select tgname from pg_trigger where tgrelid = ?::regclass and tgname = ? and not tgisinternal',
+        [$offersTable, $guardTrg],
+    );
+    expect($trigger)->not->toBeNull();
+
+    /** @param  array<string, mixed>  $extra */
+    $insertOffer = static function (string $cartId, array $extra = []): string {
+        $id = Uuid7::generate();
+        slsInsert('checkout_offers', [
+            'id' => $id,
+            'cart_id' => $cartId,
+            'cart_version' => 1,
+            'scope_ref' => 'site:s1',
+            'subject_ref' => 'guest:g1',
+            'terms_version' => 'v1',
+            'terms' => '{"total":1000}',
+            'terms_hash' => str_repeat('a', 64),
+            'execution_refs' => '{"seller":"s1"}',
+            'currency' => 'RUB',
+            'total_minor' => 1000,
+            'issued_at' => SALES_NOW,
+            'expires_at' => '2026-10-14 10:15:00+00',
+            ...$extra,
+        ]);
+
+        return $id;
+    };
+
+    // 2. Unaccepted offers can be inserted without an order (MATCH SIMPLE) and pruned via DELETE.
+    $cartA = slsCart();
+    $unacceptedOffer = $insertOffer($cartA);
+
+    // 3. Immutable columns cannot be updated on an unaccepted offer.
+    $immutableUpdates = [
+        'terms' => '{"total":2000}',
+        'terms_hash' => str_repeat('b', 64),
+        'execution_refs' => '{"seller":"s2"}',
+        'cart_id' => slsCart(),
+        'cart_version' => 2,
+        'currency' => 'USD',
+        'total_minor' => 2000,
+        'issued_at' => '2026-10-14 10:01:00+00',
+        'expires_at' => '2026-10-14 10:30:00+00',
+    ];
+
+    foreach ($immutableUpdates as $column => $value) {
+        expect(slsSqlState(static fn () => slsUpdate('checkout_offers', 'id', $unacceptedOffer, [$column => $value])))
+            ->toBe('P0001', "updating immutable column {$column}");
+    }
+
+    // Deleting an unaccepted offer is permitted (for expiry pruning).
+    expect(slsSqlState(static fn () => DB::transaction(static fn () => DB::table($offersTable)->where('id', $unacceptedOffer)->delete())))
+        ->toBeNull();
+
+    // 4. Acceptance requires a single cart placement in cmz_cart_placements.
+    $offerWithoutPlacement = $insertOffer($cartA);
+    expect(slsSqlState(static fn () => slsUpdate('checkout_offers', 'id', $offerWithoutPlacement, [
+        'accepted_order_id' => Uuid7::generate(),
+        'accepted_at' => SALES_NOW,
+    ])))->toBe('P0001');
+
+    // Acceptance also fails when cart placement mode is 'group' instead of 'single'.
+    $groupCart = slsCart();
+    $groupId = Uuid7::generate();
+    $groupOrderId = Uuid7::generate();
+    DB::transaction(static function () use ($groupCart, $groupId, $groupOrderId): void {
+        DB::table(slsTable('cart_placements'))->insert([
+            'cart_id' => $groupCart, 'mode' => 'group', 'order_id' => null, 'order_group_id' => $groupId, 'created_at' => SALES_NOW,
+        ]);
+        DB::table(slsTable('order_groups'))->insert([
+            'id' => $groupId, 'cart_id' => $groupCart, 'store_id' => Uuid7::generate(), 'channel_id' => Uuid7::generate(),
+            'currency' => 'RUB', 'subtotal_minor' => 1000, 'discount_total_minor' => 0, 'delivery_total_minor' => 0,
+            'tax_total_minor' => 0, 'total_minor' => 1000, 'quote_fingerprint' => str_repeat('a', 64),
+            'status' => 'placed', 'placed_at' => SALES_NOW, 'created_at' => SALES_NOW, 'updated_at' => SALES_NOW,
+        ]);
+        DB::table(slsTable('orders'))->insert([
+            'id' => $groupOrderId, 'number' => 'ORD-GRP-'.random_int(1000, 999999), 'store_id' => Uuid7::generate(),
+            'channel_id' => Uuid7::generate(), 'cart_id' => $groupCart, 'order_group_id' => $groupId, 'seller_ref' => 'seller:a',
+            'origin' => 'cart', 'state' => 'placed', 'payment_state' => 'unpaid', 'fulfillment_state' => 'unfulfilled',
+            'currency' => 'RUB', 'locale' => 'ru-RU', 'customer_groups' => '[]', 'codes' => '[]',
+            'order_adjustments' => '[]', 'delivery_adjustments' => '[]', 'delivery_tax_lines' => '[]',
+            'subtotal_minor' => 1000, 'discount_total_minor' => 0, 'delivery_total_minor' => 0, 'tax_total_minor' => 0,
+            'total_minor' => 1000, 'amount_due_minor' => 1000, 'quote_fingerprint' => str_repeat('a', 64), 'placed_at' => SALES_NOW,
+        ]);
+    });
+    $groupOffer = $insertOffer($groupCart);
+    expect(slsSqlState(static fn () => slsUpdate('checkout_offers', 'id', $groupOffer, [
+        'accepted_order_id' => $groupOrderId,
+        'accepted_at' => SALES_NOW,
+    ])))->toBe('P0001');
+
+    // 5. Composite FK rejects accepting with an order belonging to a different cart.
+    $orderA = slsOrder($cartA);
+    $cartB = slsCart();
+    $orderB = slsOrder($cartB);
+    $offerA = $insertOffer($cartA);
+
+    expect(slsSqlState(static fn () => slsUpdate('checkout_offers', 'id', $offerA, [
+        'accepted_order_id' => $orderB,
+        'accepted_at' => SALES_NOW,
+    ])))->toBe(SLS_FOREIGN);
+
+    // 6. Exactly one transition NULL -> NOT NULL with matching (order_id, cart_id) and single placement succeeds.
+    expect(slsSqlState(static fn () => slsUpdate('checkout_offers', 'id', $offerA, [
+        'accepted_order_id' => $orderA,
+        'accepted_at' => SALES_NOW,
+    ])))->toBeNull();
+
+    // 7. Accepted offer cannot be updated again (neither accepted fields nor immutable fields) and cannot be deleted.
+    expect(slsSqlState(static fn () => slsUpdate('checkout_offers', 'id', $offerA, [
+        'accepted_order_id' => null,
+        'accepted_at' => null,
+    ])))->toBe('P0001')
+        ->and(slsSqlState(static fn () => slsUpdate('checkout_offers', 'id', $offerA, [
+            'accepted_at' => '2026-10-14 10:05:00+00',
+        ])))->toBe('P0001')
+        ->and(slsSqlState(static fn () => slsUpdate('checkout_offers', 'id', $offerA, [
+            'total_minor' => 9999,
+        ])))->toBe('P0001')
+        ->and(slsSqlState(static fn () => DB::transaction(static fn () => DB::table($offersTable)->where('id', $offerA)->delete())))
+        ->toBe('P0001');
+
+    // 8. Composite FK ON DELETE RESTRICT prevents deleting the referenced order.
+    expect(slsSqlState(static fn () => DB::transaction(static fn () => DB::table(slsTable('orders'))->where('id', $orderA)->delete())))
+        ->toBe(SLS_FOREIGN);
+
+    // 9. Migration rollback cleanly removes FK, partial index, and guard trigger, and re-applying succeeds with existing accepted rows.
+    $migration = require __DIR__.'/../../database/migrations/2026_12_30_000001_harden_checkout_offers.php';
+    $down = [$migration, 'down'];
+    $up = [$migration, 'up'];
+
+    if (! is_object($migration) || ! is_callable($down) || ! is_callable($up)) {
+        throw new RuntimeException('Expected the checkout-offers hardening migration.');
+    }
+
+    $down();
+    expect(DB::selectOne('select 1 from pg_constraint where conrelid = ?::regclass and conname = ?', [$offersTable, $fkName]))->toBeNull()
+        ->and(DB::selectOne('select 1 from pg_indexes where tablename = ? and indexname = ?', [$offersTable, $pruneIx]))->toBeNull()
+        ->and(DB::selectOne('select 1 from pg_trigger where tgrelid = ?::regclass and tgname = ? and not tgisinternal', [$offersTable, $guardTrg]))->toBeNull();
+
+    $up();
+    expect(DB::selectOne('select 1 from pg_constraint where conrelid = ?::regclass and conname = ?', [$offersTable, $fkName]))->not->toBeNull()
+        ->and(DB::selectOne('select 1 from pg_indexes where tablename = ? and indexname = ?', [$offersTable, $pruneIx]))->not->toBeNull()
+        ->and(DB::selectOne('select 1 from pg_trigger where tgrelid = ?::regclass and tgname = ? and not tgisinternal', [$offersTable, $guardTrg]))->not->toBeNull();
+});
